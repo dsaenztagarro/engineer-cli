@@ -7,7 +7,7 @@ use color_eyre::eyre::Result;
 use crate::api::{ApiClient, PaceState, Progress, ProgressReading};
 use crate::auth::TokenProvider;
 use crate::config::Config;
-use crate::ui::theme::{headless_colour, paint, Ink};
+use crate::ui::theme::{paint, Ink, Palette};
 
 #[derive(Args)]
 pub struct ProgressArgs {
@@ -27,19 +27,19 @@ pub async fn run(cfg: &Config, args: ProgressArgs) -> Result<i32> {
     let provider = TokenProvider::new(cfg.clone()).await?;
     let token = provider.access_token().await?;
     let api = ApiClient::with_token(cfg.api_url.clone(), token);
-    let colored = headless_colour();
+    let palette = Palette::headless(cfg.ui.glyphs);
 
     let progress = api.get_progress(args.week.as_deref()).await?;
 
     if args.json {
         println!("{}", json_progress(&progress));
     } else if args.short {
-        let line = short_line(&progress, colored);
+        let line = short_line(&progress, palette);
         if !line.is_empty() {
             println!("{line}");
         }
     } else {
-        for line in human_lines(&progress, colored) {
+        for line in human_lines(&progress, palette) {
             println!("{line}");
         }
     }
@@ -63,54 +63,54 @@ fn exit_code(progress: &Progress) -> i32 {
     }
 }
 
-fn human_lines(progress: &Progress, colored: bool) -> Vec<String> {
+fn human_lines(progress: &Progress, palette: Palette) -> Vec<String> {
     let mut out = Vec::new();
     let pct = (progress.week.now_fraction * 100.0).round() as i64;
     out.push(paint(
         &format!("{}  ·  now {pct}%", progress.week.id),
         Ink::Muted,
-        colored,
+        palette,
     ));
 
     if progress.targets.is_empty() {
         out.push(paint(
             "no targets — declare one: engineer target declare --domain <id> --hours <n>",
             Ink::Muted,
-            colored,
+            palette,
         ));
         return out;
     }
 
     for r in &progress.targets {
-        out.push(target_line(r, colored));
+        out.push(target_line(r, palette));
     }
-    out.push(summary_line(progress, colored));
+    out.push(summary_line(progress, palette));
     out
 }
 
-fn target_line(r: &ProgressReading, colored: bool) -> String {
+fn target_line(r: &ProgressReading, palette: Palette) -> String {
     let name = r.target.scope.name().to_lowercase();
     let nums = format!("{:.1}/{}h", r.actual_hours(), fmt_hours(r.hours_per_week));
     let state = match r.state {
-        PaceState::Met => paint("met", Ink::Muted, colored),
+        PaceState::Met => paint("met", Ink::Muted, palette),
         PaceState::OnPace => paint(
             &format!("{:+.1}h {}", r.delta_hours(), r.state.word()),
             Ink::Success,
-            colored,
+            palette,
         ),
         PaceState::Behind => paint(
             &format!("{:+.1}h {}", r.delta_hours(), r.state.word()),
             Ink::Warn,
-            colored,
+            palette,
         ),
     };
     format!("{name}  {nums}  {state}")
 }
 
-fn summary_line(progress: &Progress, colored: bool) -> String {
+fn summary_line(progress: &Progress, palette: Palette) -> String {
     let behind = behind(progress);
     if behind.is_empty() {
-        return paint("all targets on pace ✓", Ink::Success, colored);
+        return paint("all targets on pace ✓", Ink::Success, palette);
     }
     let total: f64 = behind.iter().map(|r| r.delta_hours().abs()).sum();
     // Readings arrive largest-gap-first, so the first behind row is the worst.
@@ -118,20 +118,20 @@ fn summary_line(progress: &Progress, colored: bool) -> String {
     paint(
         &format!("behind {total:.1}h total · largest gap \"{worst}\""),
         Ink::Warn,
-        colored,
+        palette,
     )
 }
 
-fn short_line(progress: &Progress, colored: bool) -> String {
+fn short_line(progress: &Progress, palette: Palette) -> String {
     if progress.targets.is_empty() {
         return String::new();
     }
     let behind = behind(progress);
     if behind.is_empty() {
-        return format!("{} pace", paint("✓", Ink::Success, colored));
+        return format!("{} pace", paint("✓", Ink::Success, palette));
     }
     let total: f64 = behind.iter().map(|r| r.delta_hours().abs()).sum();
-    format!("{} pace behind {total:.1}h", paint("⚠", Ink::Warn, colored))
+    format!("{} pace behind {total:.1}h", paint("⚠", Ink::Warn, palette))
 }
 
 fn json_progress(progress: &Progress) -> serde_json::Value {
@@ -207,6 +207,7 @@ fn fmt_hours(hours: f64) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::ui::theme::tests::piped;
     use url::Url;
     use wiremock::matchers::{method, path};
     use wiremock::{Mock, MockServer, ResponseTemplate};
@@ -260,12 +261,12 @@ mod tests {
         let p = fetch(&server).await;
         assert_eq!(exit_code(&p), 2);
         assert!(
-            short_line(&p, false).contains("behind 1.8h"),
+            short_line(&p, piped()).contains("behind 1.8h"),
             "{}",
-            short_line(&p, false)
+            short_line(&p, piped())
         );
         // Bare form: greppable, no ANSI when not coloured.
-        let lines = human_lines(&p, false);
+        let lines = human_lines(&p, piped());
         assert!(lines
             .iter()
             .any(|l| l.contains("distributed systems  2.2/6h  -1.8h behind")));
@@ -280,8 +281,8 @@ mod tests {
         let server = serve(body(&[("Coding", "met", 4.0, 240, 60)])).await;
         let p = fetch(&server).await;
         assert_eq!(exit_code(&p), 0);
-        assert_eq!(short_line(&p, false), "✓ pace");
-        assert!(human_lines(&p, false)
+        assert_eq!(short_line(&p, piped()), "✓ pace");
+        assert!(human_lines(&p, piped())
             .iter()
             .any(|l| l.contains("all targets on pace ✓")));
     }
@@ -291,8 +292,8 @@ mod tests {
         let server = serve(body(&[])).await;
         let p = fetch(&server).await;
         assert_eq!(exit_code(&p), 0);
-        assert_eq!(short_line(&p, false), "");
-        assert!(human_lines(&p, false)
+        assert_eq!(short_line(&p, piped()), "");
+        assert!(human_lines(&p, piped())
             .iter()
             .any(|l| l.contains("no targets")));
     }
@@ -336,7 +337,7 @@ mod tests {
         // The rollup belongs to `--json`; the greppable form must not gain a line.
         let server = serve(body(&[("Coding", "met", 4.0, 240, 60)])).await;
         let p = fetch(&server).await;
-        let lines = human_lines(&p, false);
+        let lines = human_lines(&p, piped());
         assert_eq!(
             lines,
             vec![

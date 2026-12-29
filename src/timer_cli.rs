@@ -68,9 +68,9 @@ pub async fn run(cfg: &Config, args: TimerArgs) -> Result<i32> {
     let token = provider.access_token().await?;
     let api = ApiClient::with_token(cfg.api_url.clone(), token);
     let queued = QueuedClient::new(&api).map_err(|e| color_eyre::eyre::eyre!(e.to_string()))?;
-    let colored = headless_colour();
+    let palette = Palette::headless(cfg.ui.glyphs);
 
-    let outcome = dispatch(&api, &queued, args.cmd, args.json, colored).await?;
+    let outcome = dispatch(&api, &queued, args.cmd, args.json, palette).await?;
     for line in &outcome.out {
         println!("{line}");
     }
@@ -109,19 +109,19 @@ async fn dispatch(
     queued: &QueuedClient,
     cmd: Option<TimerCmd>,
     json: bool,
-    colored: bool,
+    palette: Palette,
 ) -> Result<Outcome, ApiError> {
     match cmd {
-        None => read(api, queued, json, colored).await,
-        Some(TimerCmd::Status { short }) => status(api, queued, short, colored).await,
-        Some(TimerCmd::Start { query, switch }) => start(api, queued, query, switch, colored).await,
-        Some(TimerCmd::Toggle) => toggle(api, queued, colored).await,
-        Some(TimerCmd::Pause) => pause(queued, colored).await,
-        Some(TimerCmd::Resume) => resume(queued, colored).await,
-        Some(TimerCmd::Stop { reclaim }) => stop(api, queued, reclaim, colored).await,
+        None => read(api, queued, json, palette).await,
+        Some(TimerCmd::Status { short }) => status(api, queued, short, palette).await,
+        Some(TimerCmd::Start { query, switch }) => start(api, queued, query, switch, palette).await,
+        Some(TimerCmd::Toggle) => toggle(api, queued, palette).await,
+        Some(TimerCmd::Pause) => pause(queued, palette).await,
+        Some(TimerCmd::Resume) => resume(queued, palette).await,
+        Some(TimerCmd::Stop { reclaim }) => stop(api, queued, reclaim, palette).await,
         Some(TimerCmd::Reclaim { verb }) => reclaim(api, &verb, json).await,
-        Some(TimerCmd::Bind { query }) => bind(api, queued, &query, colored).await,
-        Some(TimerCmd::Discard { force }) => discard(api, queued, force, colored).await,
+        Some(TimerCmd::Bind { query }) => bind(api, queued, &query, palette).await,
+        Some(TimerCmd::Discard { force }) => discard(api, queued, force, palette).await,
         Some(TimerCmd::Settings) => settings(api, json).await,
     }
 }
@@ -253,7 +253,7 @@ async fn read(
     api: &ApiClient,
     queued: &QueuedClient,
     json: bool,
-    colored: bool,
+    palette: Palette,
 ) -> Result<Outcome, ApiError> {
     let (timer, stale) = fetch_timer(api, queued).await?;
     let summary = queued.queue_summary();
@@ -271,18 +271,18 @@ async fn read(
         v["diverged"] = diverged.into();
         v.to_string()
     } else {
-        let mut l = human_line(&timer, colored);
+        let mut l = human_line(&timer, palette);
         if let Some(age) = stale {
-            l.push_str(&stale_suffix(age, colored));
+            l.push_str(&stale_suffix(age, palette));
         }
         if depth > 0 {
-            l.push_str(&paint(&format!("  · {depth} queued"), Ink::Muted, colored));
+            l.push_str(&paint(&format!("  · {depth} queued"), Ink::Muted, palette));
         }
         if diverged {
             l.push_str(&paint(
                 "  · diverged — resolve in engineer queue",
                 Ink::Danger,
-                colored,
+                palette,
             ));
         }
         l
@@ -298,7 +298,7 @@ async fn status(
     api: &ApiClient,
     queued: &QueuedClient,
     short: bool,
-    colored: bool,
+    palette: Palette,
 ) -> Result<Outcome, ApiError> {
     let (timer, stale) = fetch_timer(api, queued).await?;
     let summary = queued.queue_summary();
@@ -306,13 +306,13 @@ async fn status(
     let diverged = summary.diverged > 0;
     let code = exit_code(&timer);
     let line = if short {
-        let mut l = short_status(&timer, colored);
+        let mut l = short_status(&timer, palette);
         if !l.is_empty() && stale.is_some() {
             l.push_str(" ~");
         }
         if !l.is_empty() && depth > 0 {
             l.push(' ');
-            l.push_str(&paint(&format!("↑{depth}"), Ink::Accent, colored));
+            l.push_str(&paint(&format!("↑{depth}"), Ink::Accent, palette));
         }
         l
     } else {
@@ -337,7 +337,7 @@ async fn status(
     })
 }
 
-fn stale_suffix(age_secs: i64, colored: bool) -> String {
+fn stale_suffix(age_secs: i64, palette: Palette) -> String {
     let ago = if age_secs >= 60 {
         format!("{}m", age_secs / 60)
     } else {
@@ -346,7 +346,7 @@ fn stale_suffix(age_secs: i64, colored: bool) -> String {
     paint(
         &format!("  · offline (last known {ago} ago)"),
         Ink::Muted,
-        colored,
+        palette,
     )
 }
 
@@ -357,7 +357,7 @@ async fn start(
     queued: &QueuedClient,
     query: Option<String>,
     switch: bool,
-    colored: bool,
+    palette: Palette,
 ) -> Result<Outcome, ApiError> {
     let activity_id = match &query {
         None => None,
@@ -403,11 +403,11 @@ async fn start(
             }
             let mut started = format!(
                 "{} started  0:00:00  {}",
-                paint("●", Ink::Success, colored),
+                paint("●", Ink::Success, palette),
                 timer.label.as_deref().unwrap_or("untitled")
             );
             if provisional {
-                started.push_str(&queued_suffix(colored));
+                started.push_str(&queued_suffix(palette));
             }
             lines.push(started);
             Ok(Outcome {
@@ -434,7 +434,7 @@ async fn start(
 async fn toggle(
     api: &ApiClient,
     queued: &QueuedClient,
-    colored: bool,
+    palette: Palette,
 ) -> Result<Outcome, ApiError> {
     let timer = match api.timer().await {
         Ok(t) => t,
@@ -448,27 +448,27 @@ async fn toggle(
         return Ok(Outcome::refuse("nothing running"));
     }
     if timer.paused {
-        resume(queued, colored).await
+        resume(queued, palette).await
     } else {
-        pause(queued, colored).await
+        pause(queued, palette).await
     }
 }
 
-fn queued_suffix(colored: bool) -> String {
-    paint("  · queued (offline)", Ink::Muted, colored)
+fn queued_suffix(palette: Palette) -> String {
+    paint("  · queued (offline)", Ink::Muted, palette)
 }
 
-async fn pause(queued: &QueuedClient, colored: bool) -> Result<Outcome, ApiError> {
+async fn pause(queued: &QueuedClient, palette: Palette) -> Result<Outcome, ApiError> {
     match queued.pause_timer().await {
         Ok(out) => {
             let t = out.value();
             let mut line = format!(
                 "{} paused at {}",
-                paint("‖", Ink::Warn, colored),
+                paint("‖", Ink::Warn, palette),
                 fmt_elapsed(t.elapsed_seconds.unwrap_or(0))
             );
             if out.is_provisional() {
-                line.push_str(&queued_suffix(colored));
+                line.push_str(&queued_suffix(palette));
             }
             Ok(Outcome::ok(line))
         }
@@ -479,18 +479,18 @@ async fn pause(queued: &QueuedClient, colored: bool) -> Result<Outcome, ApiError
     }
 }
 
-async fn resume(queued: &QueuedClient, colored: bool) -> Result<Outcome, ApiError> {
+async fn resume(queued: &QueuedClient, palette: Palette) -> Result<Outcome, ApiError> {
     match queued.resume_timer().await {
         Ok(out) => {
             let t = out.value();
             let mut line = format!(
                 "{} resumed  {}  {}",
-                paint("●", Ink::Success, colored),
+                paint("●", Ink::Success, palette),
                 fmt_elapsed(t.elapsed_seconds.unwrap_or(0)),
                 t.label.as_deref().unwrap_or("untitled")
             );
             if out.is_provisional() {
-                line.push_str(&queued_suffix(colored));
+                line.push_str(&queued_suffix(palette));
             }
             Ok(Outcome::ok(line))
         }
@@ -505,7 +505,7 @@ async fn stop(
     api: &ApiClient,
     queued: &QueuedClient,
     reclaim_verb: Option<String>,
-    colored: bool,
+    palette: Palette,
 ) -> Result<Outcome, ApiError> {
     // Reclaim is the server's idle verdict and can't be synthesized locally, so
     // it stays live-only rather than queueing a half-decided stop.
@@ -535,7 +535,7 @@ async fn stop(
                 )
             };
             if out.is_provisional() {
-                line.push_str(&queued_suffix(colored));
+                line.push_str(&queued_suffix(palette));
             }
             Ok(Outcome::ok(line))
         }
@@ -553,7 +553,7 @@ async fn bind(
     api: &ApiClient,
     queued: &QueuedClient,
     query: &str,
-    colored: bool,
+    palette: Palette,
 ) -> Result<Outcome, ApiError> {
     let candidate = match api.timer_candidates(Some(query)).await {
         Ok(list) => match list.first().cloned() {
@@ -571,7 +571,7 @@ async fn bind(
         Ok(out) => {
             let mut line = format!("⚑ bound to {}", candidate.title);
             if out.is_provisional() {
-                line.push_str(&queued_suffix(colored));
+                line.push_str(&queued_suffix(palette));
             }
             Ok(Outcome::ok(line))
         }
@@ -583,13 +583,13 @@ async fn bind(
 }
 
 use crate::app::screens::timer::DISCARD_CONFIRM_SECS;
-use crate::ui::theme::{headless_colour, paint, Ink};
+use crate::ui::theme::{paint, Ink, Palette};
 
 async fn discard(
     api: &ApiClient,
     queued: &QueuedClient,
     force: bool,
-    colored: bool,
+    palette: Palette,
 ) -> Result<Outcome, ApiError> {
     let timer = match api.timer().await {
         Ok(t) => t,
@@ -612,7 +612,7 @@ async fn discard(
     let out = queued.discard_timer().await?;
     let mut line = format!("✗ discarded {} — nothing written", fmt_elapsed(elapsed));
     if out.is_provisional() {
-        line.push_str(&queued_suffix(colored));
+        line.push_str(&queued_suffix(palette));
     }
     Ok(Outcome::ok(line))
 }
@@ -677,7 +677,7 @@ fn plain_status(t: &Timer) -> String {
     line
 }
 
-fn short_status(t: &Timer, colored: bool) -> String {
+fn short_status(t: &Timer, palette: Palette) -> String {
     let word = state_word(t);
     if word == "none" {
         return String::new();
@@ -685,15 +685,15 @@ fn short_status(t: &Timer, colored: bool) -> String {
     let (glyph, color) = glyph_for(word);
     format!(
         "{} {}",
-        paint(glyph, color, colored),
+        paint(glyph, color, palette),
         fmt_elapsed(t.elapsed_seconds.unwrap_or(0))
     )
 }
 
-fn human_line(t: &Timer, colored: bool) -> String {
+fn human_line(t: &Timer, palette: Palette) -> String {
     let word = state_word(t);
     let (glyph, color) = glyph_for(word);
-    let glyph = paint(glyph, color, colored);
+    let glyph = paint(glyph, color, palette);
     if word == "none" {
         return format!("{glyph} nothing running");
     }
@@ -762,6 +762,7 @@ fn problem_text(title: &str, detail: &str) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::ui::theme::tests::piped;
     use url::Url;
     use wiremock::matchers::{body_json, method, path, query_param};
     use wiremock::{Mock, MockServer, ResponseTemplate};
@@ -801,11 +802,11 @@ mod tests {
         api: &ApiClient,
         cmd: Option<TimerCmd>,
         json: bool,
-        colored: bool,
+        palette: Palette,
     ) -> Result<Outcome, ApiError> {
         let dir = scratch();
         let queued = queued_at(api, &dir);
-        dispatch(api, &queued, cmd, json, colored).await
+        dispatch(api, &queued, cmd, json, palette).await
     }
 
     #[test]
@@ -904,13 +905,13 @@ mod tests {
     #[test]
     fn short_status_is_empty_when_nothing_runs() {
         assert_eq!(
-            short_status(&timer(serde_json::json!({"running": false})), false),
+            short_status(&timer(serde_json::json!({"running": false})), piped()),
             ""
         );
         assert_eq!(
             short_status(
                 &timer(serde_json::json!({"running": true, "elapsed_seconds": 3134})),
-                false
+                piped()
             ),
             "● 52:14"
         );
@@ -928,7 +929,7 @@ mod tests {
             .mount(&server)
             .await;
 
-        let outcome = run_dispatch(&client(&server), None, true, false)
+        let outcome = run_dispatch(&client(&server), None, true, piped())
             .await
             .unwrap();
         assert_eq!(outcome.code, 0);
@@ -968,7 +969,7 @@ mod tests {
                 switch: false,
             }),
             false,
-            false,
+            piped(),
         )
         .await
         .unwrap();
@@ -1002,7 +1003,7 @@ mod tests {
                 switch: false,
             }),
             false,
-            false,
+            piped(),
         )
         .await
         .unwrap();
@@ -1030,7 +1031,7 @@ mod tests {
             .mount(&server)
             .await;
 
-        let outcome = run_dispatch(&client(&server), Some(TimerCmd::Toggle), false, false)
+        let outcome = run_dispatch(&client(&server), Some(TimerCmd::Toggle), false, piped())
             .await
             .unwrap();
         assert_eq!(outcome.code, 0);
@@ -1058,7 +1059,7 @@ mod tests {
             &client(&server),
             Some(TimerCmd::Discard { force: false }),
             false,
-            false,
+            piped(),
         )
         .await
         .unwrap();
@@ -1087,7 +1088,7 @@ mod tests {
             &client(&server),
             Some(TimerCmd::Discard { force: true }),
             false,
-            false,
+            piped(),
         )
         .await
         .unwrap();
@@ -1118,7 +1119,7 @@ mod tests {
             .mount(&server)
             .await;
 
-        let outcome = run_dispatch(&client(&server), Some(TimerCmd::Settings), true, false)
+        let outcome = run_dispatch(&client(&server), Some(TimerCmd::Settings), true, piped())
             .await
             .unwrap();
         assert_eq!(outcome.code, 0);
@@ -1144,7 +1145,7 @@ mod tests {
         );
         let queued = queued_at(&api, &dir);
 
-        assert!(dispatch(&api, &queued, None, true, false).await.is_err());
+        assert!(dispatch(&api, &queued, None, true, piped()).await.is_err());
     }
 
     #[tokio::test]
@@ -1174,7 +1175,7 @@ mod tests {
                 switch: true,
             }),
             false,
-            false,
+            piped(),
         )
         .await
         .unwrap();
@@ -1208,7 +1209,7 @@ mod tests {
                 reclaim: Some(verb.into()),
             }),
             false,
-            false,
+            piped(),
         )
         .await
         .unwrap();
@@ -1283,7 +1284,7 @@ mod tests {
             &client(&server),
             Some(TimerCmd::Stop { reclaim: None }),
             false,
-            false,
+            piped(),
         )
         .await
         .unwrap();
@@ -1310,7 +1311,7 @@ mod tests {
         );
         let queued = queued_at(&api, &dir);
 
-        let outcome = dispatch(&api, &queued, Some(TimerCmd::Pause), false, false)
+        let outcome = dispatch(&api, &queued, Some(TimerCmd::Pause), false, piped())
             .await
             .unwrap();
         assert_eq!(outcome.code, 0, "the keystroke is never refused offline");
@@ -1340,7 +1341,7 @@ mod tests {
             .unwrap();
         let queued = queued_at(&api, &dir);
 
-        let outcome = dispatch(&api, &queued, None, true, false).await.unwrap();
+        let outcome = dispatch(&api, &queued, None, true, piped()).await.unwrap();
         assert_eq!(outcome.code, 4, "the effective timer is paused");
         let v: serde_json::Value = serde_json::from_str(&outcome.out[0]).unwrap();
         assert_eq!(v["state"], "paused");
@@ -1374,7 +1375,7 @@ mod tests {
             &queued,
             Some(TimerCmd::Status { short: true }),
             false,
-            false,
+            piped(),
         )
         .await
         .unwrap();
@@ -1400,7 +1401,7 @@ mod tests {
         let queued = queued_at(&api, &dir);
         queued_seed(&dir, 2);
 
-        let outcome = dispatch(&api, &queued, None, true, false).await.unwrap();
+        let outcome = dispatch(&api, &queued, None, true, piped()).await.unwrap();
         let v: serde_json::Value = serde_json::from_str(&outcome.out[0]).unwrap();
         assert_eq!(v["queued"], true);
         assert_eq!(v["queue_depth"], 2);
@@ -1436,7 +1437,7 @@ mod tests {
             &queued,
             Some(TimerCmd::Status { short: true }),
             false,
-            false,
+            piped(),
         )
         .await
         .unwrap();
@@ -1447,7 +1448,7 @@ mod tests {
             &queued,
             Some(TimerCmd::Status { short: false }),
             false,
-            false,
+            piped(),
         )
         .await
         .unwrap();
@@ -1479,7 +1480,7 @@ mod tests {
         let queued = queued_at(&api, &dir);
         queued_seed(&dir, 2);
 
-        let outcome = dispatch(&api, &queued, None, false, false).await.unwrap();
+        let outcome = dispatch(&api, &queued, None, false, piped()).await.unwrap();
         assert_eq!(outcome.code, 0);
         assert_eq!(
             queued.queue_summary().depth,
@@ -1529,7 +1530,7 @@ mod tests {
                 switch: false,
             }),
             false,
-            false,
+            piped(),
         )
         .await
         .unwrap();
@@ -1562,7 +1563,7 @@ mod tests {
                 switch: true,
             }),
             false,
-            false,
+            piped(),
         )
         .await
         .unwrap();
@@ -1577,7 +1578,7 @@ mod tests {
         seed_running(&dir, 600, false);
         let queued = queued_at(&api, &dir);
 
-        let outcome = dispatch(&api, &queued, None, false, false).await.unwrap();
+        let outcome = dispatch(&api, &queued, None, false, piped()).await.unwrap();
         assert!(
             outcome.out[0].contains("· offline (last known "),
             "{}",
@@ -1599,7 +1600,7 @@ mod tests {
                 switch: false,
             }),
             false,
-            false,
+            piped(),
         )
         .await
         .unwrap();
@@ -1626,7 +1627,7 @@ mod tests {
             &queued,
             Some(TimerCmd::Stop { reclaim: None }),
             false,
-            false,
+            piped(),
         )
         .await
         .unwrap();
@@ -1672,7 +1673,7 @@ mod tests {
                 reclaim: Some("trim".into()),
             }),
             false,
-            false,
+            piped(),
         )
         .await
         .unwrap();
@@ -1689,7 +1690,7 @@ mod tests {
         let dir = scratch();
         seed_running(&dir, 600, false);
         let queued = queued_at(&api, &dir);
-        let paused = dispatch(&api, &queued, Some(TimerCmd::Toggle), false, false)
+        let paused = dispatch(&api, &queued, Some(TimerCmd::Toggle), false, piped())
             .await
             .unwrap();
         assert_eq!(paused.code, 0);
@@ -1701,7 +1702,7 @@ mod tests {
         let dir = scratch();
         seed_running(&dir, 600, true);
         let queued = queued_at(&api, &dir);
-        let resumed = dispatch(&api, &queued, Some(TimerCmd::Toggle), false, false)
+        let resumed = dispatch(&api, &queued, Some(TimerCmd::Toggle), false, piped())
             .await
             .unwrap();
         assert_eq!(resumed.code, 0);
@@ -1724,7 +1725,7 @@ mod tests {
                 query: "raft".into(),
             }),
             false,
-            false,
+            piped(),
         )
         .await
         .unwrap();
@@ -1746,7 +1747,7 @@ mod tests {
             &queued,
             Some(TimerCmd::Discard { force: false }),
             false,
-            false,
+            piped(),
         )
         .await
         .unwrap();
@@ -1769,7 +1770,7 @@ mod tests {
             &queued,
             Some(TimerCmd::Discard { force: false }),
             false,
-            false,
+            piped(),
         )
         .await
         .unwrap();
@@ -1786,7 +1787,7 @@ mod tests {
             &queued,
             Some(TimerCmd::Discard { force: true }),
             false,
-            false,
+            piped(),
         )
         .await
         .unwrap();
@@ -1853,13 +1854,13 @@ mod tests {
         let queued = queued_at(&api, &dir);
         diverged_seed(&dir);
 
-        let outcome = dispatch(&api, &queued, None, true, false).await.unwrap();
+        let outcome = dispatch(&api, &queued, None, true, piped()).await.unwrap();
         let v: serde_json::Value = serde_json::from_str(&outcome.out[0]).unwrap();
         assert_eq!(v["diverged"], true);
         assert_eq!(v["queued"], true);
         assert_eq!(v["queue_depth"], 2, "diverged + pending are both in play");
 
-        let plain = dispatch(&api, &queued, None, false, false).await.unwrap();
+        let plain = dispatch(&api, &queued, None, false, piped()).await.unwrap();
         assert!(
             plain.out[0].contains("diverged — resolve in engineer queue"),
             "{}",
@@ -1888,7 +1889,7 @@ mod tests {
             &queued,
             Some(TimerCmd::Status { short: false }),
             false,
-            false,
+            piped(),
         )
         .await
         .unwrap();
@@ -1914,7 +1915,7 @@ mod tests {
         let dir = scratch();
         let queued = queued_at(&api, &dir);
 
-        let outcome = dispatch(&api, &queued, None, true, false).await.unwrap();
+        let outcome = dispatch(&api, &queued, None, true, piped()).await.unwrap();
         let v: serde_json::Value = serde_json::from_str(&outcome.out[0]).unwrap();
         assert_eq!(v["diverged"], false);
         assert_eq!(v["queued"], false);
@@ -1948,7 +1949,7 @@ mod tests {
             })
             .unwrap();
 
-        let outcome = dispatch(&api, &queued, None, true, false).await.unwrap();
+        let outcome = dispatch(&api, &queued, None, true, piped()).await.unwrap();
         let v: serde_json::Value = serde_json::from_str(&outcome.out[0]).unwrap();
         assert_eq!(v["queued"], false, "parked is kept for review, not queued");
         assert_eq!(v["queue_depth"], 0);

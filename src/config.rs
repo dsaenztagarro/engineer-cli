@@ -1,3 +1,4 @@
+use cli_ui::GlyphForm;
 use color_eyre::eyre::{eyre, Context, Result};
 use directories::BaseDirs;
 use serde::Deserialize;
@@ -38,6 +39,14 @@ pub struct Config {
     pub api_url: Url,
     pub client_id: Option<String>,
     pub scopes: String,
+    pub ui: Ui,
+}
+
+/// What the config file's `[ui]` table declares.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct Ui {
+    /// The glyph form declared; none leaves the choice to `cli_ui`'s rule.
+    pub glyphs: Option<GlyphForm>,
 }
 
 #[derive(Debug, Default, Deserialize)]
@@ -47,6 +56,13 @@ struct FileConfig {
     api_url: Option<Url>,
     client_id: Option<String>,
     scopes: Option<String>,
+    ui: Option<FileUi>,
+}
+
+#[derive(Debug, Default, Deserialize)]
+#[serde(deny_unknown_fields)]
+struct FileUi {
+    glyphs: Option<String>,
 }
 
 fn default_scopes() -> String {
@@ -70,6 +86,7 @@ impl Config {
             api_url: Url::parse(api).expect("valid preset api_url"),
             client_id: None,
             scopes: default_scopes(),
+            ui: Ui::default(),
         }
     }
 
@@ -80,24 +97,32 @@ impl Config {
         if path.exists() {
             let raw = std::fs::read_to_string(&path)
                 .with_context(|| format!("read {}", path.display()))?;
-            let file: FileConfig =
-                toml::from_str(&raw).with_context(|| format!("parse {}", path.display()))?;
-            if let Some(v) = file.identity_url {
-                cfg.identity_url = v;
-            }
-            if let Some(v) = file.api_url {
-                cfg.api_url = v;
-            }
-            if let Some(v) = file.client_id {
-                cfg.client_id = Some(v);
-            }
-            if let Some(v) = file.scopes {
-                cfg.scopes = v;
-            }
+            cfg.apply_file(&raw)
+                .with_context(|| format!("parse {}", path.display()))?;
         }
 
         cfg.apply_env_overrides()?;
         Ok(cfg)
+    }
+
+    fn apply_file(&mut self, raw: &str) -> Result<()> {
+        let file: FileConfig = toml::from_str(raw)?;
+        if let Some(v) = file.identity_url {
+            self.identity_url = v;
+        }
+        if let Some(v) = file.api_url {
+            self.api_url = v;
+        }
+        if let Some(v) = file.client_id {
+            self.client_id = Some(v);
+        }
+        if let Some(v) = file.scopes {
+            self.scopes = v;
+        }
+        if let Some(word) = file.ui.and_then(|ui| ui.glyphs) {
+            self.ui.glyphs = Some(word.parse().map_err(|e| eyre!("[ui] glyphs: {e}"))?);
+        }
+        Ok(())
     }
 
     fn apply_env_overrides(&mut self) -> Result<()> {
@@ -242,6 +267,45 @@ mod tests {
             cfg.client_id(),
             "https://engineer.dsaenz.dev/.well-known/oauth-client/engineer-cli.json"
         );
+    }
+
+    #[test]
+    fn a_glyphs_word_that_is_none_of_the_three_is_refused_naming_the_three() {
+        let mut cfg = Config::default();
+
+        let err = cfg
+            .apply_file("[ui]\nglyphs = \"fancy\"\n")
+            .unwrap_err()
+            .to_string();
+
+        for word in ["fancy", "nerd", "unicode", "ascii", "[ui] glyphs"] {
+            assert!(err.contains(word), "{err}");
+        }
+    }
+
+    #[test]
+    fn a_glyphs_word_declares_its_form() {
+        for form in GlyphForm::ALL {
+            let mut cfg = Config::default();
+            cfg.apply_file(&format!("[ui]\nglyphs = \"{form}\"\n"))
+                .unwrap();
+            assert_eq!(cfg.ui.glyphs, Some(form));
+        }
+    }
+
+    #[test]
+    fn absent_glyphs_declares_nothing_and_the_default_stands() {
+        for raw in ["", "[ui]\n"] {
+            let mut cfg = Config::default();
+            cfg.apply_file(raw).unwrap();
+            assert_eq!(cfg.ui.glyphs, None);
+        }
+    }
+
+    #[test]
+    fn the_ui_table_refuses_an_unknown_key() {
+        let mut cfg = Config::default();
+        assert!(cfg.apply_file("[ui]\nicons = \"nerd\"\n").is_err());
     }
 
     #[test]

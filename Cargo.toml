@@ -21,6 +21,11 @@ name = "engineer"
 path = "src/main.rs"
 
 [dependencies]
+# The widgets and the glyph-form rule every terminal client of the design
+# system shares. Private, so pinned by revision and fetched over SSH; how a
+# machine or a CI run gets read access: https://github.com/dsaenztagarro/cli-ui#depending-on-it-from-another-repository
+cli-ui       = { git = "ssh://git@github.com/dsaenztagarro/cli-ui.git", rev = "e574138" }
+# The version and features cli-ui builds with, so the two share one copy.
 ratatui      = { version = "0.29", default-features = false, features = ["crossterm"] }
 crossterm    = { version = "0.28", features = ["event-stream"] }
 tokio        = { version = "1", features = ["rt-multi-thread", "macros", "signal", "sync", "time", "net", "io-util"] }
@@ -76,6 +81,12 @@ pr-run-mode = "plan"
 install-path = "CARGO_HOME"
 # Whether to install an updater program
 install-updater = false
+# Steps run before `dist build` in the build job: they load the key that
+# fetches cli-ui, https://github.com/dsaenztagarro/cli-ui#depending-on-it-from-another-repository
+github-build-setup = "../build-setup.yml"
+# release.yml is kept by hand where dist has no hook: every other job that
+# resolves the dependency graph loads the same key. Why: docs/adr/release.md
+allow-dirty = ["ci"]
 
 # The profile that 'dist' will build with
 [profile.dist]

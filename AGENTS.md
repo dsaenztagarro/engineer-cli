@@ -30,14 +30,10 @@ Design briefs and their lifecycle: [`engineer-cli-ds/briefs/README.md`](https://
 
 Design content lives in [`engineer-cli-ds`](https://github.com/dsaenztagarro/engineer-cli-ds): the pages, the design kit, the briefs, and the palette. It is not copied here ([scope](docs/adr/scope.md)).
 
-**Exactly one file crosses**, and it is data. `design/tokens.toml` is a mirror of `engineer-cli-ds/dist/tokens.toml`, and `tests/tokens.rs` generates `src/ui/tokens.rs` from it. Edit neither: refresh the palette with
+**Exactly one file crosses**, and it is data. `design/tokens.toml` is vendored from `engineer-cli-ds/dist/tokens.toml`, and `tests/tokens.rs` generates `src/ui/tokens.rs` from it: one constant per colour decision, and one per glyph decision with its icon-font, Unicode and ASCII forms. Edit neither: `scripts/vendor-designs.sh [checkout]` copies the design checkout's committed set, stamps its first line with the revision and the SHA-256 of the bytes after it, refuses a dirty or unpushed checkout, and regenerates the module. `tests/tokens.rs` fails while the bytes disagree with the stamp or the module disagrees with the set.
 
-```sh
-cp ../engineer-cli-ds/dist/tokens.toml design/tokens.toml
-UPDATE_TOKENS=1 cargo test --test tokens
-```
-
-A colour is named through `src/ui/theme.rs`, which maps onto the generated decisions; no other file spells an index or an ANSI colour, and the same test fails when one does.
+A colour is named through `src/ui/theme.rs`, which maps onto the generated decisions.
+Which glyph form is drawn is cli-ui's rule, applied in `src/ui/theme.rs` with the terminal test the [terminal-surface record](docs/adr/terminal-surface.md) states.
 
 A page shows the **surface**. What the code *does* is decided here — a behaviour a page draws that nothing here has settled is an open question, not a spec.
 
@@ -48,14 +44,14 @@ A page shows the **surface**. What the code *does* is decided here — a behavio
 The `design` plugin's skills and agents read these names and no others; a name missing here is asked for, never guessed.
 
 - **Design repository:** `engineer-cli-ds`
-- **Design checkout:** `$ENGINEER_CLI_DS` (default `../engineer-cli-ds`, beside this repository)
+- **Design checkout:** `$ENGINEER_CLI_DS` (default `engineer-cli-ds` beside the main checkout)
 - **Regenerate command:** `rake tokens`
 - **Design suite:** `rake`
 - **Artefact form:** token set
 - **Artefact source:** `dist/tokens.toml`
 - **Artefact vendored at:** `design/tokens.toml`, from which `src/ui/tokens.rs` is generated
 - **Cascade layer:** none
-- **Vendor command:** the copy and `UPDATE_TOKENS=1 cargo test --test tokens` above; it stamps no revision
+- **Vendor command:** `scripts/vendor-designs.sh` — stamps the revision and digest, refuses an unpinnable checkout, and regenerates `src/ui/tokens.rs`
 - **Triage command:** none
 - **Own component styles:** `src/ui/`, where `theme.rs` maps the tokens onto the widgets
 - **Shared design system:** `cli-ds`
@@ -66,6 +62,10 @@ The `design` plugin's skills and agents read these names and no others; a name m
 - **Pin command:** `bin/vendor-sync`, run in the design checkout
 - **Token sync command:** none; the shared tokens arrive inside the token set
 - **Decision records:** `docs/adr/`
+
+## The shared widgets
+
+This client depends on [cli-ui](https://github.com/dsaenztagarro/cli-ui), a private crate pinned by revision in `Cargo.toml` and fetched over SSH, so building it needs read access to that repository; [depending on it from another repository](https://github.com/dsaenztagarro/cli-ui#depending-on-it-from-another-repository) is the one account of how a machine or a CI run gets it.
 
 ## Code documents nothing a test can hold
 

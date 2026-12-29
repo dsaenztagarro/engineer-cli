@@ -2,7 +2,7 @@
 
 **Status:** Accepted · **Decision log:** [#210](https://github.com/dsaenztagarro/engineer-cli/issues/210)
 
-How the client speaks: the TUI and its headless twins, the three tiers every message lands in, one spelling per outcome, where prose is written, and the palette pipeline every colour comes from.
+How the client speaks: the TUI and its headless twins, the three tiers every message lands in, one spelling per outcome, where prose is written, the token pipeline every colour and glyph comes from, and which form a glyph is drawn in.
 
 ## Context
 
@@ -18,6 +18,7 @@ A TUI is a character grid with a one-line input idiom.
 A multi-line prose editor with the user's own keymaps, undo, syntax and muscle memory already exists — it is their `$EDITOR` — and `git commit` established the pattern for handing off to it.
 
 A palette hand-adapted from a design token file drifts silently, and CSS to 256 colours is lossy: contrast has to be measured where the palette is authored.
+A glyph has the same problem and one more: no terminal reports whether it has an icon font, so the form a mark is drawn in has to be a rule, not a guess.
 
 ## Decisions
 
@@ -26,10 +27,12 @@ A palette hand-adapted from a design token file drifts silently, and CSS to 256 
 Every read the TUI shows also exists as a non-interactive one-shot, and every verb inherits five obligations:
 
 1. **A machine form and a pipe form.** `--json` emits a stable object. The bare/`status` form emits a **stable, field-ordered plain line** whose column order never changes and which uses `-` placeholders for absent fields, so `awk`/`cut` scripts do not break. Where a status-bar reduction makes sense, a `--short` form carries it (`short_status`).
-2. **TTY-detected output.** Colour is applied only on a terminal and never when piped — `std::io::stdout().is_terminal()` gates every escape.
-3. **`NO_COLOR`-respecting.** The same gate ANDs in `std::env::var_os("NO_COLOR").is_none()`.
+2. **TTY-detected output.** Colour is applied only on a terminal and never when piped, and a pipe never receives the icon-font form of a glyph.
+3. **`NO_COLOR`-respecting.** `NO_COLOR` turns colour off and moves nothing else.
 4. **Meaningful exit codes.** Codes answer one question about the domain, not "did it print". The timer's answer *is it counting?* — `0` counting · `1` nothing running · `3` idle, reclaim pending · `4` not counting (paused / focus break). Write verbs exit `0` on success and `1` on refusal, with the reason on `stderr`.
 5. **Never a silent divergence from the screen.** The refusal a verb prints and the notify tile the screen shows for the same mistake are one spelling of one outcome.
+
+Whether to colour and which glyph form to draw are each decided once, from their own inputs, and reach every painter as one value; no verb tests the terminal, `NO_COLOR` or the locale again.
 
 The twin is half the feature, not a follow-up: a ticket that adds a read ships the screen, the `--json`, the plain line, the exit codes and the shared copy in one slice.
 Growth is additive — a new dimension is a new *field*, never a new shape; the offline write side added one `queued` flag to existing payloads rather than a second output format.
@@ -102,23 +105,41 @@ A note's long-form body and the week's retro reflection open in the user's edito
 `src/editor.rs` is shared machinery, and any future prose surface uses it rather than inventing a panel; the fragile suspend/restore dance lives in exactly one place.
 The same hand-off carries structured edits where a form would be heavier than the task: the queue's `e` edit-times on a rejected write opens the intent payload in `$EDITOR` and re-pends it with a fresh idempotency key ([client-state](client-state.md)); a parse-refused buffer changes nothing.
 
-### The palette is generated from the one file that crosses from the design repository
+### The palette and the glyphs are generated from the one file that crosses from the design repository
 
 ```
 engineer-cli-ds                            engineer-cli
 ---------------                            ------------
-system/tokens/colors.css
+vendor/cli-ds + system/tokens
   | rake tokens
   v
-dist/tokens.toml  ------ mirror ------>    design/tokens.toml
-                                             | tests/tokens.rs
-                                             v
-                                           src/ui/tokens.rs -> src/ui/theme.rs
+dist/tokens.toml  -- scripts/vendor-designs.sh -->  design/tokens.toml
+   (committed, pushed)     stamp: revision + sha256     | tests/tokens.rs
+                                                         v
+                                                       src/ui/tokens.rs -> src/ui/theme.rs
 ```
 
-`tests/tokens.rs` generates `src/ui/tokens.rs` — one `u8` per decision token, never an option — and fails the build when the two disagree; hand-editing either generated file fails CI.
-`theme.rs` maps the application's names onto those decisions, and no other source file spells a colour index.
+The vendor command is the only writer of `design/tokens.toml`.
+It copies the design checkout's committed set, stamps the first line with the full revision and the SHA-256 of the bytes after it, and refuses, writing nothing, a checkout that is not engineer-cli-ds, a dirty `dist/`, or a HEAD that is not on origin, since a revision no one else can fetch pins nothing.
+`tests/tokens.rs` fails while the bytes disagree with the stamp, so an edit after vendoring cannot reach a build.
+
+It generates `src/ui/tokens.rs`: one `u8` per colour decision and one constant per glyph decision carrying its icon-font, Unicode and ASCII forms, never an option; a sequence carries its frames in each form.
+It refuses a glyph decision missing a form, and a form wider than one cell unless the decision is a sequence, because a mark with no form for the terminal that needs it draws nothing there, and a wide one moves what follows it on a row.
+The module fails the build when it disagrees with the set; hand-editing either generated file fails CI.
+`theme.rs` maps the application's names onto those decisions, and no other source file spells a colour index; it implements cli-ui's theme over them, so a shared widget paints this client's palette and draws its marks in the chosen form.
 Ink on a fill is `text-inverse` rather than ANSI black, because indices 0-15 are the user's theme's to redefine.
+
+### A glyph is drawn in its icon-font form unless the config declares another, by cli-ui's rule
+
+The pattern is a rich default with one declared opt-out, as Zellij draws its arrow separators unless `simplified_ui` is set ([Zellij options](https://zellij.dev/documentation/options.html)).
+The rule itself is [cli-ui](https://github.com/dsaenztagarro/cli-ui)'s, shared by every terminal client of the design system, and this client keeps no copy of it, no list of its words and no form type of its own:
+
+- `[ui] glyphs` in the config file declares `nerd`, `unicode` or `ascii`; absent, the icon-font form is drawn.
+- A word that is none of the three is refused at load, naming the three, as every configuration error is.
+- A locale that is not UTF-8 draws ASCII whatever is declared; the locale is the first of `LC_ALL`, `LC_CTYPE` and `LANG` that is set and not empty, and none set overrules nothing.
+
+The client adds one test of its own, because the rule knows nothing of the output: output that is not a terminal never takes the icon-font form, and draws the Unicode form where the rule chose it, which is what the headless verbs have always printed.
+Its reader may be a file, a log or another machine, none of which has said it has an icon font.
 
 ## Rejected
 
@@ -135,14 +156,17 @@ Ink on a fill is `text-inverse` rather than ANSI black, because indices 0-15 are
 - **Honouring `$EDITOR` only, not `$VISUAL`.** Git's precedence is what users already have configured.
 - **`cargo xtask tokens`.** An xtask makes the crate a workspace, and cargo-dist reads the workspace to build releases; a test runs in the gate CI already has.
 - **A `build.rs` generating into `OUT_DIR`.** The palette would never appear in a diff, so a colour change would reach a release unread.
+- **A hand copy of the token set.** Nothing would say which revision the client holds, and nothing would catch an edit after the copy.
+- **Detecting an icon font.** No terminal reports its font, so any heuristic guesses wrong on someone's terminal with no way to say so.
+- **An environment variable as a second opt-out.** Two places to declare one preference, and a reader of the config file cannot see the one that won.
 
 ## Left open
 
 - **`o open last-cached` and the read-cache behind it.** Reopens when a screen keeps a read-cache; the Tier-2 atom is already cache-ready.
 - **Verb-specific offline copy on the TUI screens.** Reopens when a screen has something richer to say than `messages::offline(verb)`, as the CLIs do.
 - **A status-bar "N due" reduction for Review.** Reopens if one is wanted; it reuses the dashboard read and inherits the headless contract.
-- **Work-state token decisions.** The token set has none, so `theme.rs` maps work states onto the notice decisions (`SUCCESS`, `WARN`, `DANGER`) — the right hues, named for a different purpose. Reopens when the design system adds them ([engineer-cli-ds#2](https://github.com/dsaenztagarro/engineer-cli-ds/issues/2)).
+- **Work-state colour decisions.** The token set carries this client's work-state marks as glyph decisions but no colour decisions for them, so `theme.rs` maps work states onto the notice decisions (`SUCCESS`, `WARN`, `DANGER`) — the right hues, named for a different purpose. Reopens when the design system adds them ([engineer-cli-ds#2](https://github.com/dsaenztagarro/engineer-cli-ds/issues/2)).
 
 ## References
 
-`src/timer_cli.rs` · `src/messages.rs` · `src/ui/notify.rs`, `panel.rs`, `blocking.rs`, `search.rs` · `src/editor.rs` · `tests/tokens.rs` · [`AGENTS.md`](../../AGENTS.md) (refreshing the palette)
+`src/timer_cli.rs` · `src/messages.rs` · `src/ui/notify.rs`, `panel.rs`, `blocking.rs`, `search.rs` · `src/editor.rs` · `src/ui/theme.rs` · `tests/tokens.rs` · `scripts/vendor-designs.sh` · [`AGENTS.md`](../../AGENTS.md) (vendoring the token set) · [cli-ui, which form is drawn](https://github.com/dsaenztagarro/cli-ui#which-form-is-drawn)

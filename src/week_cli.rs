@@ -13,7 +13,7 @@ use crate::auth::TokenProvider;
 use crate::config::Config;
 use crate::messages;
 use crate::queue::QueuedClient;
-use crate::ui::theme::{headless_colour, paint, Ink};
+use crate::ui::theme::{paint, Ink, Palette};
 
 #[derive(Args)]
 pub struct WeekArgs {
@@ -73,7 +73,7 @@ pub async fn run_week(cfg: &Config, args: WeekArgs) -> Result<i32> {
 
 async fn run_readout(cfg: &Config, week: Option<String>, json: bool) -> Result<i32> {
     let api = client(cfg).await?;
-    let colored = headless_colour();
+    let palette = Palette::headless(cfg.ui.glyphs);
     let iso = week.unwrap_or_else(current_iso_week);
     let week = match api.get_week(&iso).await {
         Ok(w) => w,
@@ -85,7 +85,7 @@ async fn run_readout(cfg: &Config, week: Option<String>, json: bool) -> Result<i
     if json {
         println!("{}", json_week(&week));
     } else {
-        for line in human_week(&week, colored) {
+        for line in human_week(&week, palette) {
             println!("{line}");
         }
     }
@@ -100,7 +100,7 @@ async fn run_reflect(
 ) -> Result<i32> {
     let api = client(cfg).await?;
     let queued = QueuedClient::new(&api).map_err(|e| color_eyre::eyre::eyre!(e.to_string()))?;
-    let colored = headless_colour();
+    let palette = Palette::headless(cfg.ui.glyphs);
     let iso = week.unwrap_or_else(current_iso_week);
 
     let body = if let Some(message) = args.message {
@@ -126,7 +126,7 @@ async fn run_reflect(
         }
     };
 
-    let outcome = reflect_dispatch(&queued, &iso, &body, json, colored).await;
+    let outcome = reflect_dispatch(&queued, &iso, &body, json, palette).await;
     for line in &outcome.out {
         println!("{line}");
     }
@@ -165,7 +165,7 @@ async fn reflect_dispatch(
     iso: &str,
     body: &str,
     json: bool,
-    colored: bool,
+    palette: Palette,
 ) -> Outcome {
     match queued.update_week_note(iso, body).await {
         Ok(outcome) => {
@@ -178,9 +178,9 @@ async fn reflect_dispatch(
             } else {
                 "reflection saved"
             };
-            let mut line = format!("{} {verb} · {iso}", paint("●", Ink::Success, colored));
+            let mut line = format!("{} {verb} · {iso}", paint("●", Ink::Success, palette));
             if provisional {
-                line.push_str(&paint("  · queued (offline)", Ink::Muted, colored));
+                line.push_str(&paint("  · queued (offline)", Ink::Muted, palette));
             }
             Outcome::ok(line)
         }
@@ -190,7 +190,7 @@ async fn reflect_dispatch(
 
 pub async fn run_plan(cfg: &Config, args: PlanArgs) -> Result<i32> {
     let api = client(cfg).await?;
-    let colored = headless_colour();
+    let palette = Palette::headless(cfg.ui.glyphs);
     let on = match &args.on {
         Some(s) => match s.parse::<Date>() {
             Ok(d) => d,
@@ -210,7 +210,7 @@ pub async fn run_plan(cfg: &Config, args: PlanArgs) -> Result<i32> {
         domain_id: args.domain,
         ..Default::default()
     };
-    let outcome = plan_dispatch(&queued, &create, on, args.json, colored).await;
+    let outcome = plan_dispatch(&queued, &create, on, args.json, palette).await;
     for line in &outcome.out {
         println!("{line}");
     }
@@ -225,7 +225,7 @@ async fn plan_dispatch(
     create: &ActivityCreate,
     on: Date,
     json: bool,
-    colored: bool,
+    palette: Palette,
 ) -> Outcome {
     match queued.create_activity(create).await {
         Ok(outcome) => {
@@ -244,11 +244,11 @@ async fn plan_dispatch(
             }
             let mut line = format!(
                 "{} planned \"{}\" on {on}",
-                paint("●", Ink::Success, colored),
+                paint("●", Ink::Success, palette),
                 a.title
             );
             if provisional {
-                line.push_str(&paint("  · queued (offline)", Ink::Muted, colored));
+                line.push_str(&paint("  · queued (offline)", Ink::Muted, palette));
             }
             Outcome::ok(line)
         }
@@ -256,7 +256,7 @@ async fn plan_dispatch(
     }
 }
 
-fn human_week(week: &Week, colored: bool) -> Vec<String> {
+fn human_week(week: &Week, palette: Palette) -> Vec<String> {
     let mut out = Vec::new();
     let phase = if week.week.closed {
         "closed"
@@ -266,11 +266,11 @@ fn human_week(week: &Week, colored: bool) -> Vec<String> {
     out.push(paint(
         &format!("{} · {phase}", week.week.id),
         Ink::Muted,
-        colored,
+        palette,
     ));
 
     if week.items().next().is_none() {
-        out.push(paint("nothing planned this week", Ink::Muted, colored));
+        out.push(paint("nothing planned this week", Ink::Muted, palette));
     } else {
         for item in week.items() {
             let (word, color) = if item.done {
@@ -282,7 +282,7 @@ fn human_week(week: &Week, colored: bool) -> Vec<String> {
             } else {
                 ("planned", Ink::Muted)
             };
-            out.push(format!("  {}  {}", item.title, paint(word, color, colored)));
+            out.push(format!("  {}  {}", item.title, paint(word, color, palette)));
         }
     }
 
@@ -346,6 +346,7 @@ fn problem_text(e: ApiError) -> String {
 mod tests {
     use super::*;
     use crate::api::Week;
+    use crate::ui::theme::tests::piped;
 
     fn week(closed: bool) -> Week {
         serde_json::from_value(serde_json::json!({
@@ -365,7 +366,7 @@ mod tests {
 
     #[test]
     fn readout_shows_state_per_item_and_the_summary() {
-        let lines = human_week(&week(false), false);
+        let lines = human_week(&week(false), piped());
         assert!(lines[0].contains("2026-W29 · in progress"));
         assert!(lines
             .iter()
@@ -393,6 +394,7 @@ mod tests {
         use super::super::reflect_dispatch;
         use crate::api::ApiClient;
         use crate::queue::{QueueStore, QueuedClient};
+        use crate::ui::theme::tests::piped;
         use url::Url;
         use wiremock::matchers::{body_json, method, path};
         use wiremock::{Mock, MockServer, ResponseTemplate};
@@ -446,7 +448,7 @@ mod tests {
                 "2026-W29",
                 "Read the paper first, build second.",
                 false,
-                false,
+                piped(),
             )
             .await;
             assert_eq!(out.code, 0);
@@ -473,7 +475,7 @@ mod tests {
             let api = ApiClient::with_token(Url::parse(&server.uri()).unwrap(), "t".into());
             let dir = scratch();
             let queued = queued_at(&api, &dir);
-            let out = reflect_dispatch(&queued, "2026-W29", "build second", true, false).await;
+            let out = reflect_dispatch(&queued, "2026-W29", "build second", true, piped()).await;
             assert_eq!(out.code, 0);
             let v: serde_json::Value = serde_json::from_str(&out.out[0]).unwrap();
             assert_eq!(v["iso_week"], "2026-W29");
@@ -496,7 +498,7 @@ mod tests {
             let api = ApiClient::with_token(Url::parse(&server.uri()).unwrap(), "t".into());
             let dir = scratch();
             let queued = queued_at(&api, &dir);
-            let out = reflect_dispatch(&queued, "2026-W29", "", false, false).await;
+            let out = reflect_dispatch(&queued, "2026-W29", "", false, piped()).await;
             assert_eq!(out.code, 0);
             assert!(out.out[0].contains("reflection cleared"), "{:?}", out.out);
         }
@@ -506,7 +508,7 @@ mod tests {
             let dir = scratch();
             let queued = queued_at(&dead_api(), &dir);
             let out =
-                reflect_dispatch(&queued, "2026-W29", "queued while offline", false, false).await;
+                reflect_dispatch(&queued, "2026-W29", "queued while offline", false, piped()).await;
             assert_eq!(out.code, 0);
             assert!(out.out[0].contains("queued (offline)"), "{:?}", out.out);
 
@@ -523,6 +525,7 @@ mod tests {
         use super::super::plan_dispatch;
         use crate::api::{ActivityCreate, ApiClient};
         use crate::queue::{QueueStore, QueuedClient};
+        use crate::ui::theme::tests::piped;
         use url::Url;
         use wiremock::matchers::{body_partial_json, method, path};
         use wiremock::{Mock, MockServer, ResponseTemplate};
@@ -578,7 +581,7 @@ mod tests {
             let dir = scratch();
             let queued = queued_at(&api, &dir);
             let on = "2026-07-13".parse().unwrap();
-            let out = plan_dispatch(&queued, &create(), on, false, false).await;
+            let out = plan_dispatch(&queued, &create(), on, false, piped()).await;
             assert_eq!(out.code, 0);
             assert!(
                 out.out[0].contains("planned \"one systems paper\" on 2026-07-13"),
@@ -600,7 +603,7 @@ mod tests {
             let dir = scratch();
             let queued = queued_at(&dead_api(), &dir);
             let on = "2026-07-13".parse().unwrap();
-            let out = plan_dispatch(&queued, &create(), on, false, false).await;
+            let out = plan_dispatch(&queued, &create(), on, false, piped()).await;
             assert_eq!(out.code, 0);
             assert!(out.out[0].contains("queued (offline)"), "{:?}", out.out);
 
@@ -615,7 +618,7 @@ mod tests {
             let dir = scratch();
             let queued = queued_at(&dead_api(), &dir);
             let on = "2026-07-13".parse().unwrap();
-            let out = plan_dispatch(&queued, &create(), on, true, false).await;
+            let out = plan_dispatch(&queued, &create(), on, true, piped()).await;
             assert_eq!(out.code, 0);
             let v: serde_json::Value = serde_json::from_str(&out.out[0]).unwrap();
             assert_eq!(v["title"], "one systems paper");

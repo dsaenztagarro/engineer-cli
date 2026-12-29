@@ -9,7 +9,7 @@ use crate::api::{derive_title_content, Anchor, ApiClient, ApiError, Note, NoteFi
 use crate::auth::TokenProvider;
 use crate::config::Config;
 use crate::queue::QueuedClient;
-use crate::ui::theme::{headless_colour, paint, Ink};
+use crate::ui::theme::{paint, Ink, Palette};
 
 #[derive(Args)]
 pub struct NoteArgs {
@@ -72,7 +72,7 @@ pub async fn run(cfg: &Config, args: NoteArgs) -> Result<i32> {
     let token = provider.access_token().await?;
     let api = ApiClient::with_token(cfg.api_url.clone(), token);
     let queued = QueuedClient::new(&api).map_err(|e| color_eyre::eyre::eyre!(e.to_string()))?;
-    let colored = headless_colour();
+    let palette = Palette::headless(cfg.ui.glyphs);
 
     // Resolved here, on the real streams, so the testable `dispatch` only ever
     // sees text.
@@ -90,7 +90,7 @@ pub async fn run(cfg: &Config, args: NoteArgs) -> Result<i32> {
         other => other,
     };
 
-    let outcome = dispatch(&api, &queued, cmd, args.json, colored).await?;
+    let outcome = dispatch(&api, &queued, cmd, args.json, palette).await?;
     for line in &outcome.out {
         println!("{line}");
     }
@@ -137,14 +137,14 @@ async fn dispatch(
     queued: &QueuedClient,
     cmd: Option<NoteCmd>,
     json: bool,
-    colored: bool,
+    palette: Palette,
 ) -> Result<Outcome, ApiError> {
     match cmd {
-        None => list(api, None, None, json, colored).await,
-        Some(NoteCmd::Capture(c)) => capture(api, queued, c, json, colored).await,
-        Some(NoteCmd::List(a)) => list(api, a.book, a.archived, json, colored).await,
-        Some(NoteCmd::Search(a)) => search(api, a, json, colored).await,
-        Some(NoteCmd::Show { id }) => show(api, id, json, colored).await,
+        None => list(api, None, None, json, palette).await,
+        Some(NoteCmd::Capture(c)) => capture(api, queued, c, json, palette).await,
+        Some(NoteCmd::List(a)) => list(api, a.book, a.archived, json, palette).await,
+        Some(NoteCmd::Search(a)) => search(api, a, json, palette).await,
+        Some(NoteCmd::Show { id }) => show(api, id, json, palette).await,
     }
 }
 
@@ -155,7 +155,7 @@ async fn capture(
     queued: &QueuedClient,
     args: CaptureArgs,
     json: bool,
-    colored: bool,
+    palette: Palette,
 ) -> Result<Outcome, ApiError> {
     let text = args.text.unwrap_or_default();
     if text.trim().is_empty() {
@@ -196,12 +196,12 @@ async fn capture(
             }
             let mut line = format!(
                 "{} captured · \"{}\" · {}",
-                paint("✓", Ink::Success, colored),
+                paint("✓", Ink::Success, palette),
                 truncate(&title, 48),
                 anchor_label(note).unwrap_or_else(|| "loose".into()),
             );
             if provisional {
-                line.push_str(&paint("  · queued (offline)", Ink::Muted, colored));
+                line.push_str(&paint("  · queued (offline)", Ink::Muted, palette));
             }
             Ok(Outcome::ok(line))
         }
@@ -277,7 +277,7 @@ async fn list(
     book: Option<String>,
     archived: Option<String>,
     json: bool,
-    colored: bool,
+    palette: Palette,
 ) -> Result<Outcome, ApiError> {
     let book_id = match resolve_book(api, book.as_deref()).await? {
         Resolved::Id(id) => id,
@@ -289,7 +289,7 @@ async fn list(
         ..Default::default()
     };
     match api.list_notes(&filters).await {
-        Ok(list) => render_rows(&list.data, json, colored),
+        Ok(list) => render_rows(&list.data, json, palette),
         Err(e) => read_refuse(e),
     }
 }
@@ -298,7 +298,7 @@ async fn search(
     api: &ApiClient,
     args: SearchArgs,
     json: bool,
-    colored: bool,
+    palette: Palette,
 ) -> Result<Outcome, ApiError> {
     let filters = NoteFilters {
         q: Some(args.query),
@@ -306,15 +306,15 @@ async fn search(
         ..Default::default()
     };
     match api.list_notes(&filters).await {
-        Ok(list) => render_rows(&list.data, json, colored),
+        Ok(list) => render_rows(&list.data, json, palette),
         Err(e) => read_refuse(e),
     }
 }
 
-async fn show(api: &ApiClient, id: i64, json: bool, colored: bool) -> Result<Outcome, ApiError> {
+async fn show(api: &ApiClient, id: i64, json: bool, palette: Palette) -> Result<Outcome, ApiError> {
     match api.get_note(id).await {
         Ok(note) if json => Ok(Outcome::ok(json_note_full(&note).to_string())),
-        Ok(note) => Ok(Outcome::lines(show_lines(&note, colored))),
+        Ok(note) => Ok(Outcome::lines(show_lines(&note, palette))),
         Err(ApiError::Problem { status: 404, .. }) => {
             Ok(Outcome::refuse(format!("no note with id {id}")))
         }
@@ -322,20 +322,20 @@ async fn show(api: &ApiClient, id: i64, json: bool, colored: bool) -> Result<Out
     }
 }
 
-fn render_rows(notes: &[Note], json: bool, colored: bool) -> Result<Outcome, ApiError> {
+fn render_rows(notes: &[Note], json: bool, palette: Palette) -> Result<Outcome, ApiError> {
     if json {
         let arr: Vec<serde_json::Value> = notes.iter().map(json_note).collect();
         return Ok(Outcome::ok(serde_json::Value::Array(arr).to_string()));
     }
     if notes.is_empty() {
-        return Ok(Outcome::ok(paint("no notes", Ink::Muted, colored)));
+        return Ok(Outcome::ok(paint("no notes", Ink::Muted, palette)));
     }
     Ok(Outcome::lines(
-        notes.iter().map(|n| note_row(n, colored)).collect(),
+        notes.iter().map(|n| note_row(n, palette)).collect(),
     ))
 }
 
-fn note_row(n: &Note, colored: bool) -> String {
+fn note_row(n: &Note, palette: Palette) -> String {
     let anchor = anchor_label(n).unwrap_or_else(|| "—".into());
     let mut meta = anchor;
     if n.archived_at.is_some() {
@@ -345,33 +345,33 @@ fn note_row(n: &Note, colored: bool) -> String {
     format!(
         "{}  {}{}",
         truncate(&n.title, 48),
-        paint(&meta, Ink::Muted, colored),
+        paint(&meta, Ink::Muted, palette),
         if age.is_empty() {
             String::new()
         } else {
-            format!("  {}", paint(&age, Ink::Muted, colored))
+            format!("  {}", paint(&age, Ink::Muted, palette))
         }
     )
 }
 
-fn show_lines(n: &Note, colored: bool) -> Vec<String> {
+fn show_lines(n: &Note, palette: Palette) -> Vec<String> {
     let mut out: Vec<String> = Vec::new();
     let body = n.content.clone().unwrap_or_else(|| n.title.clone());
     out.extend(body.lines().map(str::to_string));
     let mut anchored = false;
     for c in &n.citations {
         if let Some(label) = &c.address_label {
-            out.push(paint(label, Ink::Muted, colored));
+            out.push(paint(label, Ink::Muted, palette));
             anchored = true;
         }
     }
     if !anchored {
         if let Some(book) = &n.book_title {
-            out.push(paint(book, Ink::Muted, colored));
+            out.push(paint(book, Ink::Muted, palette));
         }
     }
     if n.archived_at.is_some() {
-        out.push(paint("archived", Ink::Muted, colored));
+        out.push(paint("archived", Ink::Muted, palette));
     }
     out
 }
@@ -475,6 +475,7 @@ fn write_refuse(e: ApiError) -> Result<Outcome, ApiError> {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::ui::theme::tests::piped;
     use url::Url;
     use wiremock::matchers::{body_partial_json, method, path, query_param};
     use wiremock::{Mock, MockServer, ResponseTemplate};
@@ -516,7 +517,7 @@ mod tests {
     ) -> Result<Outcome, ApiError> {
         let dir = scratch();
         let queued = queued_at(api, &dir);
-        dispatch(api, &queued, cmd, json, false).await
+        dispatch(api, &queued, cmd, json, piped()).await
     }
 
     // ---------------------------------------------------------- capture
@@ -612,7 +613,7 @@ mod tests {
             text: Some("teach CAP via a live partition demo".into()),
             ..Default::default()
         }));
-        let out = dispatch(&api, &queued, cmd, false, false).await.unwrap();
+        let out = dispatch(&api, &queued, cmd, false, piped()).await.unwrap();
         assert_eq!(out.code, 0, "a loose capture is never refused offline");
         assert!(out.out[0].contains("captured"), "{}", out.out[0]);
         assert!(out.out[0].contains("queued (offline)"), "{}", out.out[0]);
@@ -636,7 +637,7 @@ mod tests {
             book: Some("sicp".into()),
             page: Some(142),
         }));
-        let out = dispatch(&api, &queued, cmd, false, false).await.unwrap();
+        let out = dispatch(&api, &queued, cmd, false, piped()).await.unwrap();
         assert_eq!(out.code, 1);
         assert!(out.err[0].contains("can't resolve book \"sicp\""));
         assert_eq!(
@@ -656,7 +657,7 @@ mod tests {
             book: None,
             page: Some(142),
         }));
-        let out = dispatch(&api, &queued, cmd, false, false).await.unwrap();
+        let out = dispatch(&api, &queued, cmd, false, piped()).await.unwrap();
         assert_eq!(out.code, 0);
         let intents = crate::queue::QueueStore::at(dir.join("queue.json"))
             .pending()
@@ -935,7 +936,7 @@ mod tests {
         let n = note(serde_json::json!({
             "id": 1, "title": "shelved", "archived_at": "2026-07-01T00:00:00Z"
         }));
-        assert!(note_row(&n, false).contains("— · archived"));
+        assert!(note_row(&n, piped()).contains("— · archived"));
     }
 
     #[test]
@@ -943,7 +944,7 @@ mod tests {
         let n = note(serde_json::json!({
             "id": 1, "title": "t", "content": "body", "book_id": 3, "book_title": "SICP"
         }));
-        assert_eq!(show_lines(&n, false), vec!["body", "SICP"]);
+        assert_eq!(show_lines(&n, piped()), vec!["body", "SICP"]);
     }
 
     #[test]

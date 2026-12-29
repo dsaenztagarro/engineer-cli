@@ -17,6 +17,9 @@ The production URLs are baked-in defaults, so a bare `cargo run` (or the install
 There is **no separate dev build** — the target environment is chosen at **runtime** via env vars or a config file, not at compile time (see [Choosing the environment](#choosing-the-environment) below).
 The same binary works for both.
 
+Building from source needs read access to [cli-ui](https://github.com/dsaenztagarro/cli-ui), a private dependency; [depending on it from another repository](https://github.com/dsaenztagarro/cli-ui#depending-on-it-from-another-repository) says how a machine gets it.
+The release binaries need nothing.
+
 On first launch you'll land on a **Sign in** screen.
 Press `Enter`, complete the login in your browser, and you're dropped into the authenticated TUI.
 The refresh token is stored in your OS keyring; subsequent launches go straight in.
@@ -139,6 +142,19 @@ So you might keep custom URLs in `config.toml` for everyday work and still redir
 Per-key env vars: `ENGINEER_IDENTITY_URL`, `ENGINEER_API_URL`, `ENGINEER_CLIENT_ID`, `ENGINEER_SCOPES`.
 
 In development Identity must be allowed to fetch the HTTP (non-HTTPS) metadata document — it sets `config.x.cimd_allow_http = true` in its development environment for exactly this.
+
+## Glyphs
+
+A mark from the design system's glyph set has three forms: an icon-font one, which needs a [Nerd Font](https://www.nerdfonts.com), a Unicode one and an ASCII one.
+A terminal whose locale is UTF-8 draws the icon-font form unless `config.toml` declares another:
+
+```toml
+[ui]
+glyphs = "unicode"   # or "nerd", "ascii"; absent means nerd
+```
+
+Any other word is refused at launch, naming the three.
+A terminal whose locale is not UTF-8 (the first of `LC_ALL`, `LC_CTYPE` and `LANG` that is set) draws ASCII whatever is declared, and output that is not a terminal, such as a piped verb, never takes the icon-font form.
 
 ## Contributing
 
