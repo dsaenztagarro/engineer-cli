@@ -46,7 +46,14 @@ pub const DANGER: Color = Ink::Danger.color();
 /// Whether a headless verb colours its output: only on a terminal, and never
 /// under `NO_COLOR`.
 pub fn headless_colour() -> bool {
-    std::io::stdout().is_terminal() && std::env::var_os("NO_COLOR").is_none()
+    colour_on(
+        std::io::stdout().is_terminal(),
+        std::env::var_os("NO_COLOR").is_some(),
+    )
+}
+
+fn colour_on(terminal: bool, no_color: bool) -> bool {
+    terminal && !no_color
 }
 
 /// Paint headless output in an ink, or leave it plain.
@@ -80,6 +87,21 @@ pub fn selection() -> Style {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn headless_output_is_uncoloured_when_not_a_terminal() {
+        assert!(!colour_on(false, false));
+    }
+
+    #[test]
+    fn no_color_keeps_a_terminal_uncoloured() {
+        assert!(!colour_on(true, true));
+    }
+
+    #[test]
+    fn a_terminal_without_no_color_is_coloured() {
+        assert!(colour_on(true, false));
+    }
 
     #[test]
     fn headless_output_is_plain_when_colour_is_off() {
