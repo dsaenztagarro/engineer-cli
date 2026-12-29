@@ -60,6 +60,11 @@ jobs:
         with:
           persist-credentials: false
           submodules: recursive
+      # The key lets cargo fetch the private cli-ui over SSH; how it is granted and rotated: https://github.com/dsaenztagarro/cli-ui#depending-on-it-from-another-repository
+      - name: Load the cli-ui deploy key
+        uses: webfactory/ssh-agent@v0.9.1
+        with:
+          ssh-private-key: ${{ secrets.CLI_UI_DEPLOY_KEY }}
       - name: Install dist
         # we specify bash to get pipefail; it guards against the `curl` command
         # failing. otherwise `sh` won't catch that `curl` returned non-0
@@ -183,6 +188,11 @@ jobs:
         with:
           persist-credentials: false
           submodules: recursive
+      # The key lets cargo fetch the private cli-ui over SSH; how it is granted and rotated: https://github.com/dsaenztagarro/cli-ui#depending-on-it-from-another-repository
+      - name: Load the cli-ui deploy key
+        uses: webfactory/ssh-agent@v0.9.1
+        with:
+          ssh-private-key: ${{ secrets.CLI_UI_DEPLOY_KEY }}
       - name: Install cached dist
         uses: actions/download-artifact@v8
         with:
@@ -233,6 +243,11 @@ jobs:
         with:
           persist-credentials: false
           submodules: recursive
+      # The key lets cargo fetch the private cli-ui over SSH; how it is granted and rotated: https://github.com/dsaenztagarro/cli-ui#depending-on-it-from-another-repository
+      - name: Load the cli-ui deploy key
+        uses: webfactory/ssh-agent@v0.9.1
+        with:
+          ssh-private-key: ${{ secrets.CLI_UI_DEPLOY_KEY }}
       - name: Install cached dist
         uses: actions/download-artifact@v8
         with:

@@ -84,6 +84,9 @@ install-updater = false
 # Steps run before `dist build` in the build job: they load the key that
 # fetches cli-ui, https://github.com/dsaenztagarro/cli-ui#depending-on-it-from-another-repository
 github-build-setup = "../build-setup.yml"
+# release.yml is kept by hand where dist has no hook: every other job that
+# resolves the dependency graph loads the same key. Why: docs/adr/release.md
+allow-dirty = ["ci"]
 
 # The profile that 'dist' will build with
 [profile.dist]
