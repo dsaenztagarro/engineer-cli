@@ -104,6 +104,7 @@ A session not sent is simply sent by a later sweep from the store, as it then is
 ### A background run never asks for a sign-in
 
 A run with no one at the terminal reads the stored refresh token and nothing else: with none, or one the server refuses, it records that a sign-in is needed and exits non-zero, having asked no server anything when there was no token to send.
+It reads the keyring with any dialog forbidden and within a bounded wait, since a dialog no one answers would hold the run and its lock for ever; a keyring that wants a person's permission ends the run as its own outcome, never as a missing sign-in, because the cure differs: allow the binary once by hand, not sign in again.
 
 ### The refresh token is the one secret the client persists
 

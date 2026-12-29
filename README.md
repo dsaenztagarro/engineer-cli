@@ -115,11 +115,16 @@ A repository is named only by the id engineer already gave it, and only after th
 
 Scope is decided on the machine, in this order:
 
-- **personal** — the session's git origin (a worktree counts as its repository; a directory since deleted is read from its nearest existing ancestor inside a work tree) is a repository engineer holds. The session carries that repository's id, and when [errands](https://github.com/dsaenztagarro/errands) ran it, its ticket and node. Attended time is logged on that repository.
+- **personal** — the session's git origin (a worktree counts as its repository; a directory since deleted is read from its nearest existing ancestor inside a work tree) is a repository engineer holds. The session carries that repository's id, and when [errands](https://github.com/dsaenztagarro/errands) ran it, the ticket and node of its latest run. Attended time is logged on that repository.
 - **work** — a work rule matches. Counts and times only: no repository, ticket, node or pull request, and no time logged.
 - **other** — anything else. Counts and times only, and `capture status` names its directory, on this machine only.
 
 A session once sent as personal or work keeps that scope on later sweeps, since worktrees get deleted.
+
+A session errands ran opens with a prompt errands gave it, not one a person typed.
+errands launches the agent with one prompt as an argument for each run, the first round and every round that resumes the session, and `errands runs --json` names each run's session and when it started.
+So for each run naming a session, the first prompt at or after that run's start is sent as the tool's, and every other prompt stays a person's; `prompts` counts only a person's.
+This is read from how errands launches a run, and has not yet been checked against a real errands run.
 
 A session that fails is kept back with its reason and the rest are still sent.
 Offline, or when the server answers 429 or 5xx, the sweep ends and the next one sends what is left: the stores are the queue, so a session never waits in the offline write queue.
@@ -152,6 +157,9 @@ engineer inbox connect agent        # prints what it reads, what it never reads,
 On macOS, `engineer capture install` writes one launchd agent, `~/Library/LaunchAgents/dev.dsaenz.engineer.capture.plist`, that runs `capture sweep` at login and every 10 minutes, with its output in `capture-agent.log` in the state directory.
 A launchd agent does not inherit your shell, so the install writes into it the variables set now that move a store or this client's configuration (`CLAUDE_CONFIG_DIR`, `OPENCODE_DB`, the `XDG_*` base directories, every `ENGINEER_*` override and the environment chosen with `--env`) and your `PATH`, on which `git` and `errands` must resolve.
 Run it again after changing any of those; installing twice leaves one agent, reloaded.
+
+The agent runs the sweep with no one at the screen, so the sweep reads the sign-in from the keychain with dialogs forbidden, and gives up after a few seconds if the keychain does not answer.
+The keychain grants access to one build of the binary: after an upgrade it may ask once whether the new `engineer` may read its sign-in, and until someone answers, the timer's sweeps end with `keychain asked for permission`.
 `engineer capture uninstall` removes it.
 
 Elsewhere both refuse by name, and `engineer capture sweep` runs by hand or from your own scheduler.
@@ -189,6 +197,7 @@ other in    12 directories
 Read `engineer capture status`, then:
 
 - **`sign in needed`** — the sweep never opens a browser or asks anything; it found no sign-in it could use. Run `engineer login`.
+- **`keychain asked for permission`** — the keychain wants a person to allow this build of `engineer` to read its sign-in, usually after an upgrade, and the timer's sweep cannot answer it. Run `engineer capture sweep` once by hand and choose *Always Allow*; later sweeps from the timer read it without asking.
 - **`source not connected`** — run `engineer inbox connect agent`.
 - **`timer not loaded`** — run `engineer capture install`, or `engineer capture sweep` by hand.
 - **`offline` or `server busy`** — nothing to do; the next sweep sends what was left.

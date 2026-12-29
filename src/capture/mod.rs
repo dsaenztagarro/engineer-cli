@@ -122,7 +122,16 @@ async fn sweep_cli(cfg: &Config, dir: &Path, since: Option<&str>, palette: Palet
         version: env!("CARGO_PKG_VERSION"),
     };
     let report = sweep
-        .run(|| async { signin::connect(cfg, &signin::Keyring(cfg)).await })
+        .run(|| async {
+            use std::io::IsTerminal as _;
+            let attended = std::io::stdin().is_terminal();
+            let tokens = std::sync::Arc::new(signin::Keyring {
+                cfg: cfg.clone(),
+                attended,
+            });
+            let patience = (!attended).then_some(signin::KEYCHAIN_PATIENCE);
+            signin::connect(cfg, tokens, patience).await
+        })
         .await?;
     let (out, err) = sweep_lines(&report, palette);
     if let Some(line) = out {
@@ -139,13 +148,16 @@ pub fn sweep_exit(report: &sweep::Report) -> i32 {
     match report.ended {
         None | Some(Ended::Done | Ended::NothingChanged) => 0,
         Some(Ended::Offline | Ended::ServerBusy) => 3,
-        Some(Ended::SignInNeeded | Ended::SourceNotConnected) => 4,
+        Some(Ended::SignInNeeded | Ended::KeychainAsked | Ended::SourceNotConnected) => 4,
     }
 }
 
 fn what_to_do(ended: Ended) -> Option<&'static str> {
     match ended {
         Ended::SignInNeeded => Some("run `engineer login`"),
+        Ended::KeychainAsked => {
+            Some("run `engineer capture sweep` once by hand and allow it when the keychain asks")
+        }
         Ended::SourceNotConnected => Some("run `engineer inbox connect agent`"),
         Ended::Offline | Ended::ServerBusy => Some("the next sweep sends the rest"),
         Ended::Done | Ended::NothingChanged => None,
@@ -301,7 +313,7 @@ pub fn status_exit(status: &Status) -> i32 {
     match status.last_sweep.as_ref().map(|s| s.ended) {
         Some(Ended::Done | Ended::NothingChanged) => 0,
         None | Some(Ended::Offline | Ended::ServerBusy) => 3,
-        Some(Ended::SignInNeeded | Ended::SourceNotConnected) => 4,
+        Some(Ended::SignInNeeded | Ended::KeychainAsked | Ended::SourceNotConnected) => 4,
     }
 }
 

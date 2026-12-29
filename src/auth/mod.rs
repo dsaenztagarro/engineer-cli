@@ -63,8 +63,19 @@ pub fn is_logged_in(cfg: &Config) -> bool {
     matches!(storage::load(&cfg.keyring_account()), Ok(Some(_)))
 }
 
+pub use storage::PermissionAsked;
+
 pub fn load_refresh(cfg: &Config) -> Result<Option<String>> {
     storage::load(&cfg.keyring_account())
+}
+
+/// The refresh token, read with no keychain dialog: a run no one attends must not wait for one.
+pub fn load_refresh_unattended(cfg: &Config) -> Result<Option<String>> {
+    storage::load_unattended(&cfg.keyring_account())
+}
+
+pub fn store_refresh_unattended(cfg: &Config, refresh_token: &str) -> Result<()> {
+    storage::store_unattended(&cfg.keyring_account(), refresh_token)
 }
 
 pub fn store_refresh(cfg: &Config, refresh_token: &str) -> Result<()> {

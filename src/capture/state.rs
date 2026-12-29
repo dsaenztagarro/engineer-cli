@@ -20,6 +20,8 @@ pub enum Ended {
     Done,
     NothingChanged,
     SignInNeeded,
+    /// The keychain wants a person to allow this binary before it hands over the sign-in.
+    KeychainAsked,
     SourceNotConnected,
     /// The server could not be reached; the rest wait for the next sweep.
     Offline,
@@ -33,6 +35,7 @@ impl Ended {
             Ended::Done => "done",
             Ended::NothingChanged => "nothing changed",
             Ended::SignInNeeded => "sign in needed",
+            Ended::KeychainAsked => "keychain asked for permission",
             Ended::SourceNotConnected => "source not connected",
             Ended::Offline => "offline",
             Ended::ServerBusy => "server busy",

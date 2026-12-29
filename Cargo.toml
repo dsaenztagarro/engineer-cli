@@ -64,6 +64,11 @@ tracing-appender   = "0.2"
 tui-input    = "0.10"
 tui-textarea = "0.7"
 
+# Keychain reads that must never show a dialog: the unattended sweep forbids one.
+# Already in the tree as keyring's macOS store, at the version keyring uses.
+[target.'cfg(target_os = "macos")'.dependencies]
+security-framework = "3"
+
 [dev-dependencies]
 tokio        = { version = "1", features = ["test-util"] }
 wiremock     = "0.6"

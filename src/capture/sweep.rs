@@ -13,9 +13,6 @@ use super::scope::{decide, Decided, Held, Origins};
 use super::signin::Connected;
 use super::state::{key, Ended, KeptBack, LastSweep, Sent, SessionRecord, StateFile};
 
-/// How long after a session's first line its first prompt can still be the one the tool that started it typed.
-const BRIEF_GRACE_MS: i64 = 10_000;
-
 /// The state is written this often during a long sweep, so a killed run resends little.
 const SAVE_EVERY: usize = 50;
 
@@ -124,6 +121,11 @@ impl<'a> Sweep<'a> {
                     report.detail = Some(detail);
                     Ended::SignInNeeded
                 }
+                Connected::KeychainAsked(detail) => {
+                    report.left = changed.len() as u64;
+                    report.detail = Some(detail);
+                    Ended::KeychainAsked
+                }
                 Connected::Offline(detail) => {
                     report.left = changed.len() as u64;
                     report.detail = Some(detail);
@@ -199,7 +201,11 @@ impl<'a> Sweep<'a> {
 
             let decided = kept_decision(&previous)
                 .unwrap_or_else(|| decide(&session.directory, self.origins, self.rule, &held));
-            let body = wire(&session, decided, runs.get(&session.id));
+            let body = wire(
+                &session,
+                decided,
+                runs.get(&session.id).map_or(&[][..], Vec::as_slice),
+            );
 
             match api.put_agent_session(&session.id, &body).await {
                 Ok(()) | Err(ApiError::Decode(_)) => {
@@ -327,19 +333,29 @@ fn instant(at: Timestamp) -> jiff::Timestamp {
     jiff::Timestamp::from_millisecond(at.as_millis()).unwrap_or(jiff::Timestamp::UNIX_EPOCH)
 }
 
+/// The prompts a tool gave the session rather than a person: errands launches the agent with one prompt as an argument a run, so for each run the first prompt at or after its start is the tool's.
+fn prompts_given(session: &Session, runs: &[Run]) -> Vec<usize> {
+    runs.iter()
+        .filter_map(|run| run.started_at)
+        .filter_map(|started| {
+            session
+                .turns
+                .iter()
+                .position(|turn| instant(turn.prompted) >= started)
+        })
+        .collect()
+}
+
 /// The body a session is sent as: no repository name, path or branch has a field, and a work or other session carries counts and times only.
-pub fn wire(session: &Session, decided: Decided, run: Option<&Run>) -> SentSession {
-    let brief_given = run.is_some()
-        && session.turns.first().is_some_and(|first| {
-            first.prompted.as_millis() - session.started.as_millis() <= BRIEF_GRACE_MS
-        });
+pub fn wire(session: &Session, decided: Decided, runs: &[Run]) -> SentSession {
+    let given = prompts_given(session, runs);
     let turns: Vec<SentTurn> = session
         .turns
         .iter()
         .enumerate()
         .map(|(i, turn)| SentTurn {
             at: instant(turn.prompted),
-            by: if i == 0 && brief_given {
+            by: if given.contains(&i) {
                 TurnBy::Tool
             } else {
                 TurnBy::Person
@@ -372,9 +388,11 @@ pub fn wire(session: &Session, decided: Decided, run: Option<&Run>) -> SentSessi
         Decided::Personal { repository_id } => Some(repository_id),
         _ => None,
     };
+    let latest = runs.last();
     let of_run = |field: fn(&Run) -> &Option<String>| {
         personal?;
-        run.and_then(|run| field(run).clone())
+        latest
+            .and_then(|run| field(run).clone())
             .filter(|value| is_identifier(value))
     };
 

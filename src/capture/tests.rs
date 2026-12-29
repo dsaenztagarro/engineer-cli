@@ -6,7 +6,7 @@
 use std::collections::HashMap;
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicUsize, Ordering};
-use std::sync::{Arc, Mutex};
+use std::sync::Arc;
 
 use serde_json::{json, Value};
 use session_reader::{ClaudeCode, Client, Listed, Session, Store, Timestamp};
@@ -18,7 +18,7 @@ use wiremock::{Mock, MockServer, ResponseTemplate};
 use super::errands::{Run, Runs};
 use super::scope::tests::repository;
 use super::scope::Git;
-use super::signin::{self, Connected};
+use super::signin::{self, Connected, KEYCHAIN_PATIENCE};
 use super::state::{key, Ended, StateFile};
 use super::sweep::{Report, Sweep};
 use super::{status, sweep_exit};
@@ -129,11 +129,20 @@ impl Store for Counted {
 
 /// The runs a tool started, by session id.
 #[derive(Default)]
-struct Named(HashMap<String, Run>);
+struct Named(HashMap<String, Vec<Run>>);
 
 impl Runs for Named {
-    fn by_session(&self) -> HashMap<String, Run> {
+    fn by_session(&self) -> HashMap<String, Vec<Run>> {
         self.0.clone()
+    }
+}
+
+/// A run of `node` for `ticket`, launched at `minute`.
+fn run(ticket: &str, node: &str, minute: i64) -> Run {
+    Run {
+        ticket: Some(ticket.into()),
+        node: Some(node.into()),
+        started_at: Some(stamp(minute).parse().unwrap()),
     }
 }
 
@@ -288,13 +297,10 @@ async fn a_work_rule_keeps_a_session_to_counts_whatever_its_directory() {
     machine.rule.work_directories = vec![root.path().to_path_buf()];
     let gone = root.path().join("deleted-checkout");
     machine.claude.write("work-session", &gone, &[0, 5]);
-    machine.runs.0.insert(
-        "work-session".into(),
-        Run {
-            ticket: Some("WORK-1".into()),
-            node: Some("implement".into()),
-        },
-    );
+    machine
+        .runs
+        .0
+        .insert("work-session".into(), vec![run("WORK-1", "implement", 0)]);
     let server = server().await;
     accept_sessions(&server).await;
 
@@ -462,25 +468,22 @@ async fn the_prompt_another_tool_gave_a_run_is_not_a_persons_prompt() {
     let mut machine = Machine::new();
     machine.claude.write("run-session", held.path(), &[0, 30]);
     machine.claude.write("by-hand", held.path(), &[0, 30]);
-    machine.runs.0.insert(
-        "run-session".into(),
-        Run {
-            ticket: Some("1883".into()),
-            node: Some("implement".into()),
-        },
-    );
+    machine
+        .runs
+        .0
+        .insert("run-session".into(), vec![run("1883", "implement", 0)]);
     let server = server().await;
     accept_sessions(&server).await;
 
     machine.sweep(&server).await;
 
     let bodies: HashMap<String, Value> = sent(&server).await.into_iter().collect();
-    let run = &bodies["run-session"]["session"];
-    assert_eq!(run["turns"][0]["by"], "tool", "the brief the tool gave");
-    assert_eq!(run["turns"][1]["by"], "person");
-    assert_eq!(run["prompts"], 1);
+    let session = &bodies["run-session"]["session"];
+    assert_eq!(session["turns"][0]["by"], "tool", "the brief the tool gave");
+    assert_eq!(session["turns"][1]["by"], "person");
+    assert_eq!(session["prompts"], 1);
     assert_eq!(
-        (run["ticket"].as_str(), run["node"].as_str()),
+        (session["ticket"].as_str(), session["node"].as_str()),
         (Some("1883"), Some("implement"))
     );
 
@@ -495,16 +498,45 @@ async fn the_prompt_another_tool_gave_a_run_is_not_a_persons_prompt() {
 }
 
 #[tokio::test]
+async fn each_run_of_a_resumed_session_gave_it_one_prompt_and_the_rest_are_a_persons() {
+    let held = repository(HELD_URL);
+    let mut machine = Machine::new();
+    machine
+        .claude
+        .write("resumed", held.path(), &[0, 10, 30, 40, 50]);
+    machine.runs.0.insert(
+        "resumed".into(),
+        vec![run("1883", "implement", 0), run("1883", "fix", 29)],
+    );
+    let server = server().await;
+    accept_sessions(&server).await;
+
+    machine.sweep(&server).await;
+
+    let bodies: HashMap<String, Value> = sent(&server).await.into_iter().collect();
+    let session = &bodies["resumed"]["session"];
+    let by: Vec<&str> = session["turns"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|turn| turn["by"].as_str().unwrap())
+        .collect();
+    assert_eq!(by, ["tool", "person", "tool", "person", "person"]);
+    assert_eq!(session["prompts"], 3);
+    assert_eq!(session["node"], "fix", "the latest run names the node");
+}
+
+#[tokio::test]
 async fn a_sweep_with_no_sign_in_asks_for_nothing_and_exits_non_zero() {
     let held = repository(HELD_URL);
     let machine = Machine::new();
     machine.claude.write("s1", held.path(), &[0]);
     let server = MockServer::start().await;
     let cfg = signin::tests::config(&server);
-    let tokens = signin::tests::Held(Mutex::new(None));
-
     let report = machine
-        .sweep_with(None, || async { signin::connect(&cfg, &tokens).await })
+        .sweep_with(None, || async {
+            signin::connect(&cfg, signin::tests::held(None), Some(KEYCHAIN_PATIENCE)).await
+        })
         .await;
 
     assert_eq!(report.ended, Some(Ended::SignInNeeded));
@@ -515,6 +547,33 @@ async fn a_sweep_with_no_sign_in_asks_for_nothing_and_exits_non_zero() {
     );
     let last = machine.state().load().unwrap().last_sweep.unwrap();
     assert_eq!((last.ended, last.left), (Ended::SignInNeeded, 1));
+}
+
+#[tokio::test(start_paused = true)]
+async fn a_sweep_the_keychain_holds_for_permission_ends_on_its_own_saying_so() {
+    let held = repository(HELD_URL);
+    let machine = Machine::new();
+    machine.claude.write("s1", held.path(), &[0]);
+    let server = MockServer::start().await;
+    let cfg = signin::tests::config(&server);
+
+    let report = machine
+        .sweep_with(None, || async {
+            signin::connect(
+                &cfg,
+                Arc::new(signin::tests::Waiting),
+                Some(KEYCHAIN_PATIENCE),
+            )
+            .await
+        })
+        .await;
+
+    assert_eq!(report.ended, Some(Ended::KeychainAsked));
+    assert_ne!(report.ended, Some(Ended::SignInNeeded));
+    assert_ne!(sweep_exit(&report), 0);
+    assert!(server.received_requests().await.unwrap().is_empty());
+    let last = machine.state().load().unwrap().last_sweep.unwrap();
+    assert_eq!((last.ended, last.left), (Ended::KeychainAsked, 1));
 }
 
 #[tokio::test]
