@@ -1,3 +1,4 @@
+use crossterm::event::{KeyCode, KeyEvent};
 use ratatui::layout::{Alignment, Constraint, Direction, Layout, Rect};
 use ratatui::text::{Line, Span};
 use ratatui::widgets::Paragraph;
@@ -44,6 +45,13 @@ impl Login {
 
     pub fn set_expired(&mut self) {
         self.state = State::Expired;
+    }
+
+    pub fn intercept_key(&mut self, key: KeyEvent) -> Option<Action> {
+        match key.code {
+            KeyCode::Enter | KeyCode::Char('l') => Some(Action::Login),
+            _ => None,
+        }
     }
 
     pub async fn handle(
@@ -143,6 +151,20 @@ impl Login {
         );
     }
 
+    /// Every state in which a field, a picker or a prompt owns the keyboard.
+    #[cfg(test)]
+    pub(crate) fn owned_states() -> Vec<Self> {
+        [
+            State::Idle,
+            State::Pending,
+            State::ServerError("down".into()),
+            State::Expired,
+        ]
+        .into_iter()
+        .map(|state| Login { state })
+        .collect()
+    }
+
     pub fn keys(&self) -> Keys {
         let keys = Keys::owned();
         let keys = match self.state {
@@ -151,7 +173,7 @@ impl Login {
             State::Expired => keys.act("enter", "sign in"),
             State::Idle => keys.act("enter", "log in"),
         };
-        keys.always("q", "quit")
+        keys.quits()
     }
 }
 

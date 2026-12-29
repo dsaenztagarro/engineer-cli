@@ -3,10 +3,8 @@
 use crossterm::event::{Event, KeyCode, KeyEventKind, KeyModifiers};
 
 use crate::app::action::{Action, BooksFilter};
-use crate::app::screens::{Screen, ScreenKind, ScreenMode};
+use crate::app::screens::{Screen, ScreenKind};
 use crate::app::App;
-
-pub const HELP: &str = "help: j/k move · gg/G top/bottom · g t/g T next/previous view · g c timer · g p/w/r/i go to · / search · : command · <Space> leader · q quit";
 
 pub fn translate(app: &mut App, ev: Event) -> Option<Action> {
     let Event::Key(key) = ev else { return None };
@@ -22,13 +20,6 @@ pub fn translate(app: &mut App, ev: Event) -> Option<Action> {
         return cap.translate(key);
     }
 
-    if matches!(app.current.mode(), ScreenMode::Insert) {
-        return match key.code {
-            KeyCode::Esc => Some(Action::ActivityLeaveInsert),
-            _ => Some(Action::ActivityKey(key)),
-        };
-    }
-
     if let Some(prefix) = app.pending.take() {
         return prefix.complete(key, &app.current);
     }
@@ -42,13 +33,15 @@ pub fn translate(app: &mut App, ev: Event) -> Option<Action> {
     }
 
     let keys = app.current.keys();
+    if keys.owns_the_keyboard() {
+        return keys.unclaimed(key);
+    }
     if let Some(prefix) = keys.begins(key) {
         app.pending = Some(prefix);
         return None;
     }
 
     match (key.code, key.modifiers) {
-        (KeyCode::Char('?'), _) if !keys.answers_help() => screen_key(app, key),
         (KeyCode::Char(':'), _) => {
             app.command_buffer = Some(String::new());
             Some(Action::CommandBegin)
@@ -62,7 +55,7 @@ pub fn translate(app: &mut App, ev: Event) -> Option<Action> {
         }
         (KeyCode::Char('?'), _) => Some(Action::Notify {
             level: cli_ui::Level::Info,
-            text: HELP.into(),
+            text: crate::app::footer::help(),
         }),
         (KeyCode::Char('r'), KeyModifiers::NONE) => Some(refresh_for(app.current.kind())),
         _ => screen_key(app, key),
@@ -72,7 +65,7 @@ pub fn translate(app: &mut App, ev: Event) -> Option<Action> {
 fn screen_key(app: &mut App, key: crossterm::event::KeyEvent) -> Option<Action> {
     use ScreenKind::*;
     match app.current.kind() {
-        Login => login_key(key),
+        Login => None,
         Home => match key.code {
             KeyCode::Char('t') => Some(Action::Goto(Timer)),
             KeyCode::Char('a') => Some(Action::Goto(ActivityNew)),
@@ -286,13 +279,6 @@ fn week_key(key: crossterm::event::KeyEvent) -> Option<Action> {
         (KeyCode::Char(']'), _) => Some(Action::WeekStep(1)),
         (KeyCode::Char('t'), _) => Some(Action::WeekReset),
         (KeyCode::Char('h'), _) | (KeyCode::Esc, _) => Some(Action::Goto(ScreenKind::Home)),
-        _ => None,
-    }
-}
-
-fn login_key(key: crossterm::event::KeyEvent) -> Option<Action> {
-    match key.code {
-        KeyCode::Enter | KeyCode::Char('l') => Some(Action::Login),
         _ => None,
     }
 }
@@ -615,13 +601,141 @@ mod tests {
         assert!(press(&mut login, KeyCode::Char('?')).is_none());
     }
 
+    /// A book's page with its chapters loaded, so its status picker opens.
+    async fn a_books_page() -> App {
+        let mut app = app_on(ScreenKind::BookDetail);
+        let book = serde_json::from_value(serde_json::json!({
+            "id": 7, "title": "SICP", "status": "reading"
+        }))
+        .unwrap();
+        app.handle(Action::BookDetailLoaded {
+            book: Box::new(book),
+            chapters: vec![],
+        })
+        .await;
+        app
+    }
+
+    /// `key` pressed on `app`: what it sends, and that the state is as it was.
+    fn ignored(app: &mut App, key: KeyCode) {
+        let before = app.current.keys();
+        let sent = press(app, key);
+        assert!(sent.is_none(), "{key:?} sent {sent:?}");
+        assert_eq!(app.current.keys(), before, "the state is unchanged");
+        assert_eq!(app.pending, None);
+        assert_eq!(app.command_buffer, None);
+    }
+
+    #[tokio::test]
+    async fn space_at_the_page_prompt_sends_no_chapter_and_leaves_the_prompt_open() {
+        let mut app = a_books_page().await;
+        app.handle(Action::BeginEditPage).await;
+        app.handle(Action::EditPageInput('4')).await;
+        ignored(&mut app, KeyCode::Char(' '));
+        assert!(app.current.keys().text().contains("<0-9> page"));
+    }
+
+    #[tokio::test]
+    async fn space_in_the_status_picker_sends_no_chapter_and_leaves_the_picker_open() {
+        let mut app = a_books_page().await;
+        app.handle(Action::BookStatusPicker).await;
+        assert!(
+            app.current.keys().text().contains("pick"),
+            "the picker is open"
+        );
+        ignored(&mut app, KeyCode::Char(' '));
+        assert!(app.current.keys().text().contains("pick"));
+    }
+
+    /// Every key a person can press: each printable character, the named keys
+    /// and the control chords a list binds.
+    fn every_key() -> Vec<KeyEvent> {
+        let named = [
+            KeyCode::Enter,
+            KeyCode::Esc,
+            KeyCode::Tab,
+            KeyCode::BackTab,
+            KeyCode::Backspace,
+            KeyCode::Up,
+            KeyCode::Down,
+            KeyCode::Left,
+            KeyCode::Right,
+        ];
+        let plain = (' '..='~').map(KeyCode::Char).chain(named);
+        let plain = plain.map(|code| KeyEvent::new(code, KeyModifiers::NONE));
+        let chords = ['c', 'd', 'u', 'n', 'p']
+            .map(|c| KeyEvent::new(KeyCode::Char(c), KeyModifiers::CONTROL));
+        plain.chain(chords).collect()
+    }
+
     #[test]
-    fn the_help_line_names_the_view_keys_and_the_timers_go_to() {
+    fn a_field_picker_or_prompt_owns_the_keyboard_so_a_key_it_does_not_take_does_nothing() {
+        for kind in ScreenKind::ALL {
+            for at in 0..Screen::owned_states(kind).len() {
+                let state = || Screen::owned_states(kind).remove(at);
+                let keys = state().keys();
+                assert!(keys.owns_the_keyboard(), "{kind:?} state {at} is at rest");
+                for key in every_key() {
+                    if state().intercept_key(key).is_some() {
+                        continue;
+                    }
+                    let mut app = app_on(kind);
+                    app.current = state();
+                    let sent = translate(&mut app, Event::Key(key));
+                    assert_eq!(app.pending, None, "{kind:?} state {at}: {key:?}");
+                    match sent {
+                        None => {}
+                        Some(Action::Quit) if key.code == KeyCode::Char('q') => {
+                            assert!(keys.text().contains("<q> quit"), "{kind:?} state {at}")
+                        }
+                        Some(action) => {
+                            panic!("{kind:?} state {at}: {key:?} reached the screen: {action:?}")
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    #[test]
+    fn the_sign_in_screen_logs_in_with_enter_and_quits_with_q() {
+        let mut app = app_on(ScreenKind::Login);
+        assert!(matches!(
+            press(&mut app, KeyCode::Enter),
+            Some(Action::Login)
+        ));
+        assert!(matches!(
+            press(&mut app, KeyCode::Char('q')),
+            Some(Action::Quit)
+        ));
+    }
+
+    #[test]
+    fn a_notes_detail_edits_with_e_and_archives_with_a_as_its_footer_offers() {
+        let mut app = app_on(ScreenKind::Notes);
+        app.current = Screen::owned_states(ScreenKind::Notes).remove(0);
+        let offered = app.current.keys().text();
+        assert!(offered.contains("<e> edit") && offered.contains("<a> archive"));
+        assert!(matches!(
+            press(&mut app, KeyCode::Char('e')),
+            Some(Action::NotesEditSelected)
+        ));
+        assert!(matches!(
+            press(&mut app, KeyCode::Char('a')),
+            Some(Action::NotesArchiveSelected)
+        ));
+    }
+
+    #[test]
+    fn help_lists_the_keys_that_complete_the_leader() {
         let mut app = app_on(ScreenKind::Home);
         let Some(Action::Notify { text, .. }) = press(&mut app, KeyCode::Char('?')) else {
             panic!("? shows the help line");
         };
-        assert!(text.contains("g t/g T next/previous view"), "{text}");
-        assert!(text.contains("g c timer"), "{text}");
+        assert!(text.contains("space leader: 1 home, 2 books"), "{text}");
+        assert!(
+            text.contains("g go to: t next view, T previous view, c timer"),
+            "{text}"
+        );
     }
 }

@@ -348,19 +348,35 @@ impl BookDetail {
         }
     }
 
+    /// Every state in which a field, a picker or a prompt owns the keyboard.
+    #[cfg(test)]
+    pub(crate) fn owned_states() -> Vec<Self> {
+        let picker = Self {
+            status_picker: Some(ListState::default()),
+            ..Self::default()
+        };
+        let page = Self {
+            edit_page: Some(String::new()),
+            ..Self::default()
+        };
+        vec![picker, page]
+    }
+
     pub fn keys(&self) -> Keys {
         if self.status_picker.is_some() {
             return Keys::owned()
                 .motion("j/k", "move")
                 .act("r/c/u/h/a", "pick")
                 .act("enter", "set")
-                .always("esc", "cancel");
+                .always("esc", "cancel")
+                .quits();
         }
         if self.edit_page.is_some() {
             return Keys::owned()
                 .act("0-9", "page")
                 .act("enter", "set")
-                .always("esc", "cancel");
+                .always("esc", "cancel")
+                .quits();
         }
         Keys::new()
             .motion("j/k", "chapter")

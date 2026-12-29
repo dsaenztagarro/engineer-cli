@@ -223,13 +223,6 @@ impl Screen {
         self.kind().title()
     }
 
-    pub fn mode(&self) -> ScreenMode {
-        match self {
-            Self::ActivityNew(s) => s.mode(),
-            _ => ScreenMode::Normal,
-        }
-    }
-
     pub fn on_enter(&mut self, api: &ApiClient, tx: &UnboundedSender<Action>) {
         match self {
             Self::Login(s) => s.on_enter(api, tx),
@@ -253,6 +246,8 @@ impl Screen {
 
     pub fn intercept_key(&mut self, key: KeyEvent) -> Option<Action> {
         match self {
+            Self::Login(s) => s.intercept_key(key),
+            Self::ActivityNew(s) => s.intercept_key(key),
             Self::Books(s) => s.intercept_key(key),
             Self::BookDetail(s) => s.intercept_key(key),
             Self::Activities(s) => s.intercept_key(key),
@@ -264,7 +259,7 @@ impl Screen {
             Self::Inbox(s) => s.intercept_key(key),
             Self::Connect(s) => s.intercept_key(key),
             Self::Queue(s) => s.intercept_key(key),
-            _ => None,
+            Self::Home(_) | Self::Settings(_) | Self::Audit(_) => None,
         }
     }
 
@@ -312,6 +307,40 @@ impl Screen {
             Self::Inbox(s) => s.render(frame, area, palette),
             Self::Connect(s) => s.render(frame, area, palette),
             Self::Queue(s) => s.render(frame, area, palette),
+        }
+    }
+
+    /// Every state of a screen of `kind` in which a field, a picker or a
+    /// prompt owns the keyboard; the match makes a new screen say which it has.
+    #[cfg(test)]
+    pub fn owned_states(kind: ScreenKind) -> Vec<Screen> {
+        fn each<S>(states: Vec<S>, screen: fn(S) -> Screen) -> Vec<Screen> {
+            states.into_iter().map(screen).collect()
+        }
+        match kind {
+            ScreenKind::Login => each(login::Login::owned_states(), Self::Login),
+            ScreenKind::Books => each(books::Books::owned_states(), Self::Books),
+            ScreenKind::BookDetail => {
+                each(book_detail::BookDetail::owned_states(), Self::BookDetail)
+            }
+            ScreenKind::ActivityNew => {
+                each(activity_new::ActivityNew::owned_states(), Self::ActivityNew)
+            }
+            ScreenKind::Activities => {
+                each(activities::Activities::owned_states(), Self::Activities)
+            }
+            ScreenKind::Progress => each(progress::Progress::owned_states(), Self::Progress),
+            ScreenKind::Timer => each(timer::Timer::owned_states(), Self::Timer),
+            ScreenKind::Notes => each(notes::Notes::owned_states(), Self::Notes),
+            ScreenKind::Review => each(review::Review::owned_states(), |s| {
+                Self::Review(Box::new(s))
+            }),
+            ScreenKind::Week => each(week::Week::owned_states(), Self::Week),
+            ScreenKind::Inbox => each(inbox::Inbox::owned_states(), Self::Inbox),
+            ScreenKind::Connect => each(connect::Connect::owned_states(), Self::Connect),
+            ScreenKind::Home | ScreenKind::Settings | ScreenKind::Audit | ScreenKind::Queue => {
+                Vec::new()
+            }
         }
     }
 

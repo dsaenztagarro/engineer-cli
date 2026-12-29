@@ -1773,6 +1773,43 @@ impl Timer {
         frame.render_stateful_widget(list, rows[1], &mut self.cand_state);
     }
 
+    /// Every state in which a field, a picker or a prompt owns the keyboard.
+    #[cfg(test)]
+    pub(crate) fn owned_states() -> Vec<Self> {
+        [
+            Panel::Bind {
+                save_on_bind: false,
+                froze: false,
+            },
+            Panel::Bind {
+                save_on_bind: true,
+                froze: false,
+            },
+            Panel::Start {
+                mode: PickerMode::Stopwatch,
+                confirm: None,
+            },
+            Panel::Reclaim { selected: 0 },
+            Panel::Reconcile {
+                intent: Box::new(tests::diverged_start()),
+                selected: 0,
+                confirm_drop: false,
+            },
+            Panel::Reconcile {
+                intent: Box::new(tests::rejected_segment()),
+                selected: 0,
+                confirm_drop: false,
+            },
+        ]
+        .into_iter()
+        .map(|panel| Timer {
+            stage: Stage::Live,
+            panel: Some(panel),
+            ..Self::default()
+        })
+        .collect()
+    }
+
     pub fn keys(&self) -> Keys {
         match self.panel.as_ref() {
             Some(Panel::Start { confirm, .. }) if confirm.is_some() => {
@@ -1791,7 +1828,8 @@ impl Timer {
                 return Keys::owned()
                     .motion("j/k", "choose")
                     .act("enter", "apply")
-                    .always("esc", "decide later");
+                    .always("esc", "decide later")
+                    .quits();
             }
             Some(Panel::Reconcile { intent, .. }) => {
                 if rejected_write(intent) {
@@ -1799,7 +1837,8 @@ impl Timer {
                         .act("e", "edit times ($EDITOR)")
                         .act("x", "drop it")
                         .act("s", "skip & keep queued")
-                        .always("esc", "decide later");
+                        .always("esc", "decide later")
+                        .quits();
                 }
                 let keys = Keys::owned()
                     .motion("j/k", "choose")
@@ -1808,7 +1847,7 @@ impl Timer {
                     IntentKind::TimerStop { .. } => keys,
                     _ => keys.act("b", "keep both, review"),
                 };
-                return keys.always("esc", "decide later");
+                return keys.always("esc", "decide later").quits();
             }
             _ => {}
         }
@@ -3995,7 +4034,7 @@ mod tests {
         intent
     }
 
-    fn diverged_start() -> Intent {
+    pub(super) fn diverged_start() -> Intent {
         diverged_intent(IntentKind::TimerStart {
             activity_id: Some(9),
             switch: false,
@@ -4234,7 +4273,7 @@ mod tests {
     // ------------------------------------------- the rejected write's face
 
     /// A diverged `SegmentCreate`, exactly as a 422 on replay parks it.
-    fn rejected_segment() -> Intent {
+    pub(super) fn rejected_segment() -> Intent {
         let mut intent = diverged_intent(IntentKind::SegmentCreate {
             activity_id: 9,
             started_at: "2026-07-15T14:02:00Z".parse().unwrap(),

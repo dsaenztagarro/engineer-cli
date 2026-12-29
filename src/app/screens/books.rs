@@ -334,6 +334,18 @@ impl Books {
         }
     }
 
+    /// Every state in which a field, a picker or a prompt owns the keyboard.
+    #[cfg(test)]
+    pub(crate) fn owned_states() -> Vec<Self> {
+        let picker = Self {
+            picker: Some(Picker::new("open book", vec![PickerItem::new("SICP", 1)])),
+            ..Self::default()
+        };
+        let mut search = Self::default();
+        search.search.open();
+        vec![picker, search]
+    }
+
     pub fn keys(&self) -> Keys {
         if self.picker.is_some() {
             return Keys::owned()

@@ -102,6 +102,8 @@ impl Notes {
                 KeyCode::Esc | KeyCode::Enter | KeyCode::Char('h') | KeyCode::Char('q') => {
                     Some(Action::NotesCloseDetail)
                 }
+                KeyCode::Char('e') => Some(Action::NotesEditSelected),
+                KeyCode::Char('a') => Some(Action::NotesArchiveSelected),
                 KeyCode::Char('u') => Some(Action::NotesUnlinkSelected),
                 KeyCode::Char('X') => Some(Action::NotesDeleteArm),
                 _ => None,
@@ -471,6 +473,26 @@ impl Notes {
                 .wrap(Wrap { trim: false }),
             area,
         );
+    }
+
+    /// Every state in which a field, a picker or a prompt owns the keyboard.
+    #[cfg(test)]
+    pub(crate) fn owned_states() -> Vec<Self> {
+        let note = || -> Option<Note> {
+            Some(serde_json::from_value(serde_json::json!({ "id": 1, "title": "a" })).unwrap())
+        };
+        let detail = Self {
+            detail: note(),
+            ..Self::default()
+        };
+        let armed = Self {
+            detail: note(),
+            delete_armed: true,
+            ..Self::default()
+        };
+        let mut search = Self::default();
+        search.search.open();
+        vec![detail, armed, search]
     }
 
     pub fn keys(&self) -> Keys {

@@ -8,7 +8,9 @@
 //! row narrows the screen's actions leave first, from the last; then its
 //! motions and the keys that close the row, from the last; then the leader,
 //! and `<g> go to` last of all. The keymap asks the same `Keys` whether a key
-//! begins a prefix or asks for help, so the row and the keys cannot disagree.
+//! begins a prefix and whether the state owns the keyboard, and the `?` line
+//! reads the same completion tables, so the row, the help and the keys cannot
+//! disagree.
 
 use cli_ui::{Hint, Lead, Theme};
 use crossterm::event::{KeyCode, KeyEvent, KeyModifiers};
@@ -24,9 +26,11 @@ use crate::ui::theme::Palette;
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Keys {
     offers: Vec<Offer>,
-    /// Whether the prefixes and `?` reach this state: not while a field, a
-    /// picker or a prompt takes the keys it is given.
+    /// Whether the prefixes, `?` and the screen's own keymap reach this state:
+    /// not while a field, a picker or a prompt owns the keyboard.
     at_rest: bool,
+    /// Whether `q` quits from a state that owns the keyboard.
+    quits: bool,
     /// The editing mode the row is led by, while one is on.
     mode: Option<&'static str>,
 }
@@ -56,12 +60,14 @@ impl Keys {
         Keys {
             offers: Vec::new(),
             at_rest: true,
+            quits: false,
             mode: None,
         }
     }
 
-    /// The keys of a state that takes the keys it is given itself, a field, a
-    /// picker or a prompt, so `g`, `<space>` and `?` are not prefixes or help.
+    /// The keys of a state that owns the keyboard, a field, a picker or a
+    /// prompt: a key it does not take does nothing, so `g`, `<space>` and `?`
+    /// are not prefixes or help and the screen underneath sees no key.
     pub fn owned() -> Self {
         Keys {
             at_rest: false,
@@ -106,6 +112,14 @@ impl Keys {
         self.offer(key, label, Place::Tail, true)
     }
 
+    /// `q quit`, which a state that owns the keyboard keeps as its own key.
+    pub fn quits(self) -> Self {
+        Keys {
+            quits: true,
+            ..self.always("q", "quit")
+        }
+    }
+
     fn offer(mut self, key: &str, label: &str, place: Place, available: bool) -> Self {
         self.offers.push(Offer {
             key: key.to_string(),
@@ -129,9 +143,16 @@ impl Keys {
         self.prefixes().find(|prefix| prefix.begun_by(key))
     }
 
-    /// Whether `?` shows the help line in this state.
-    pub fn answers_help(&self) -> bool {
-        self.at_rest
+    /// Whether a field, a picker or a prompt owns the keyboard in this state.
+    pub fn owns_the_keyboard(&self) -> bool {
+        !self.at_rest
+    }
+
+    /// What a key the state does not take does while it owns the keyboard:
+    /// quit, where it declares it, and nothing otherwise.
+    pub fn unclaimed(&self, key: KeyEvent) -> Option<Action> {
+        let quit = key.code == KeyCode::Char('q') && key.modifiers == KeyModifiers::NONE;
+        (self.quits && quit).then_some(Action::Quit)
     }
 
     /// The ribbons in the row's order: `<?> help`, the screen's motions and
@@ -177,7 +198,7 @@ impl Keys {
         });
         let tail = ranked.split_off(row.len() - closes);
         let mut hints: Vec<Hint<'_>> = Vec::with_capacity(row.len() + 3);
-        if self.answers_help() {
+        if self.at_rest {
             hints.push(Hint::fixed("?", "help"));
         }
         hints.extend(ranked);
@@ -334,6 +355,28 @@ impl Prefix {
         let completion = self.completions().iter().find(|done| done.key == c)?;
         action(completion.does, screen)
     }
+}
+
+/// The line `?` shows: the keys every list shares, then each prefix with every
+/// completion it hints.
+pub fn help() -> String {
+    let prefixes = [Prefix::GoTo, Prefix::Leader].map(|prefix| {
+        let completions: Vec<String> = prefix
+            .completions()
+            .iter()
+            .filter_map(|done| done.label.map(|label| format!("{} {label}", done.key)))
+            .collect();
+        format!(
+            "{} {}: {}",
+            prefix.key(),
+            prefix.word(),
+            completions.join(", ")
+        )
+    });
+    format!(
+        "help: j/k move · G bottom · / search · : command · q quit · {}",
+        prefixes.join(" · ")
+    )
 }
 
 fn action(does: Does, screen: &Screen) -> Option<Action> {
@@ -680,6 +723,25 @@ mod tests {
             .find(|span| span.content.contains("<g>") && span.style.bg != Some(palette().accent()))
             .unwrap();
         assert_eq!(top.style.bg, Some(palette().ribbon()));
+    }
+
+    #[test]
+    fn the_help_line_names_every_key_each_prefix_hints() {
+        let help = help();
+        for prefix in [Prefix::GoTo, Prefix::Leader] {
+            let lead = format!("{} {}: ", prefix.key(), prefix.word());
+            let listed = help
+                .split(" · ")
+                .find_map(|part| part.strip_prefix(&lead))
+                .unwrap_or_else(|| panic!("{lead} in {help}"));
+            let listed: Vec<&str> = listed.split(", ").collect();
+            let hinted: Vec<String> = prefix
+                .completions()
+                .iter()
+                .filter_map(|done| done.label.map(|label| format!("{} {label}", done.key)))
+                .collect();
+            assert_eq!(listed, hinted, "{help}");
+        }
     }
 
     #[test]

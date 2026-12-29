@@ -477,6 +477,20 @@ impl Progress {
         }
     }
 
+    /// Every state in which a field, a picker or a prompt owns the keyboard.
+    #[cfg(test)]
+    pub(crate) fn owned_states() -> Vec<Self> {
+        let declare = Progress {
+            declare: Some(Declare::Loading),
+            ..Self::default()
+        };
+        let adjust = Progress {
+            edit: Some(String::new()),
+            ..Self::default()
+        };
+        vec![declare, adjust]
+    }
+
     pub fn keys(&self) -> Keys {
         if let Some(d) = &self.declare {
             return match d {
@@ -488,7 +502,10 @@ impl Progress {
             };
         }
         if self.edit.is_some() {
-            return Keys::owned().act("enter", "save").always("esc", "cancel");
+            return Keys::owned()
+                .act("enter", "save")
+                .always("esc", "cancel")
+                .quits();
         }
         Keys::new()
             .motion("j/k", "select")

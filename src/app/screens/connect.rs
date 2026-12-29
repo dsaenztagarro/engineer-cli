@@ -352,15 +352,52 @@ impl Connect {
         frame.render_stateful_widget(table, chunks[1], &mut state);
     }
 
+    /// Every state in which a field, a picker or a prompt owns the keyboard.
+    #[cfg(test)]
+    pub(crate) fn owned_states() -> Vec<Self> {
+        let source = || -> CaptureSource {
+            serde_json::from_value(serde_json::json!({
+                "key": "git", "name": "Git activity",
+                "connected": false, "connectable": true, "requirement": null,
+                "trust": { "reads": "r", "never_reads": "n", "promise": "p" },
+                "params": []
+            }))
+            .unwrap()
+        };
+        [
+            Prompt::Connect {
+                source: source(),
+                feed: None,
+            },
+            Prompt::Connect {
+                source: source(),
+                feed: Some(String::new()),
+            },
+            Prompt::Requirement { source: source() },
+            Prompt::Disconnect { source: source() },
+        ]
+        .into_iter()
+        .map(|prompt| Self {
+            prompt: Some(prompt),
+            ..Self::default()
+        })
+        .collect()
+    }
+
     pub fn keys(&self) -> Keys {
         match self.prompt.as_ref() {
-            Some(Prompt::Connect { .. }) => Keys::owned()
+            Some(Prompt::Connect { feed: Some(_), .. }) => Keys::owned()
                 .act("enter", "connect")
                 .always("esc", "cancel"),
-            Some(Prompt::Requirement { .. }) => Keys::owned().always("esc", "back"),
+            Some(Prompt::Connect { feed: None, .. }) => Keys::owned()
+                .act("enter", "connect")
+                .always("esc", "cancel")
+                .quits(),
+            Some(Prompt::Requirement { .. }) => Keys::owned().always("esc", "back").quits(),
             Some(Prompt::Disconnect { .. }) => Keys::owned()
                 .act("enter", "disconnect")
-                .always("esc", "cancel"),
+                .always("esc", "cancel")
+                .quits(),
             None => Keys::new()
                 .motion("j/k", "move")
                 .act("c", "connect")

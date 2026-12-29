@@ -414,6 +414,16 @@ impl Week {
         frame.render_widget(Paragraph::new(lines).block(block), area);
     }
 
+    /// Every state in which a field, a picker or a prompt owns the keyboard.
+    #[cfg(test)]
+    pub(crate) fn owned_states() -> Vec<Self> {
+        let input = Self {
+            input: Some(Input::Add { buf: String::new() }),
+            ..Self::default()
+        };
+        vec![input]
+    }
+
     pub fn keys(&self) -> Keys {
         if let Some(input) = &self.input {
             let verb = match input {

@@ -49,8 +49,14 @@ impl Default for ActivityNew {
 impl ActivityNew {
     pub fn on_enter(&mut self, _api: &ApiClient, _tx: &UnboundedSender<Action>) {}
 
-    pub fn mode(&self) -> ScreenMode {
-        self.mode
+    pub fn intercept_key(&mut self, key: crossterm::event::KeyEvent) -> Option<Action> {
+        if self.mode != ScreenMode::Insert {
+            return None;
+        }
+        Some(match key.code {
+            KeyCode::Esc => Action::ActivityLeaveInsert,
+            _ => Action::ActivityKey(key),
+        })
     }
 
     pub async fn handle(
@@ -218,6 +224,15 @@ impl ActivityNew {
             };
             frame.render_widget(Paragraph::new(body).block(block), chunks[i]);
         }
+    }
+
+    /// Every state in which a field, a picker or a prompt owns the keyboard.
+    #[cfg(test)]
+    pub(crate) fn owned_states() -> Vec<Self> {
+        vec![ActivityNew {
+            mode: ScreenMode::Insert,
+            ..Self::default()
+        }]
     }
 
     pub fn keys(&self) -> Keys {

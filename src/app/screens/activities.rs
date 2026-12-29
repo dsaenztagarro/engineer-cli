@@ -660,9 +660,29 @@ impl Activities {
         );
     }
 
+    /// Every state in which a field, a picker or a prompt owns the keyboard.
+    #[cfg(test)]
+    pub(crate) fn owned_states() -> Vec<Self> {
+        let detail = Self {
+            detail: Some(
+                serde_json::from_value(serde_json::json!({
+                    "id": 1, "title": "Read SICP", "kind": "reading", "status": "started"
+                }))
+                .unwrap(),
+            ),
+            ..Self::default()
+        };
+        let mut search = Self::default();
+        search.search.open();
+        vec![detail, search]
+    }
+
     pub fn keys(&self) -> Keys {
         if self.detail.is_some() {
-            return Keys::owned().act("h", "back").always("esc", "close");
+            return Keys::owned()
+                .act("h", "back")
+                .always("esc", "close")
+                .quits();
         }
         if self.search.active {
             return Keys::search();

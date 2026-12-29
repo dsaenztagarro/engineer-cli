@@ -778,6 +778,41 @@ impl Review {
         Line::from(Span::styled(s, palette.muted()))
     }
 
+    /// Every state in which a field, a picker or a prompt owns the keyboard.
+    #[cfg(test)]
+    pub(crate) fn owned_states() -> Vec<Self> {
+        let topic = || -> Option<Topic> {
+            Some(
+                serde_json::from_value(serde_json::json!({
+                    "subdomain_id": 5, "domain_id": 1, "subdomain_name": "Consensus",
+                    "domain_name": "distributed systems", "state": "due", "review_count": 3
+                }))
+                .unwrap(),
+            )
+        };
+        let sitting = Review {
+            stage: Stage::Sitting,
+            current: topic(),
+            ..Self::default()
+        };
+        let done = Review {
+            stage: Stage::Sitting,
+            done: true,
+            ..Self::default()
+        };
+        let detail = Review {
+            stage: Stage::Browse,
+            detail: topic(),
+            ..Self::default()
+        };
+        let mut search = Review {
+            stage: Stage::Browse,
+            ..Self::default()
+        };
+        search.search.open();
+        vec![sitting, done, detail, search]
+    }
+
     pub fn keys(&self) -> Keys {
         match self.stage {
             Stage::Dashboard => Keys::new()
@@ -785,16 +820,18 @@ impl Review {
                 .act("b", "browse")
                 .act("r", "refresh")
                 .act("h", "home"),
-            Stage::Sitting if self.done => Keys::owned().always("esc", "done"),
+            Stage::Sitting if self.done => Keys::owned().always("esc", "done").quits(),
             Stage::Sitting => Keys::owned()
                 .act("f", "forgot")
                 .act("z", "fuzzy")
                 .act("s", "solid")
                 .act("i", "instant")
-                .always("esc", "exit"),
-            Stage::Browse if self.detail.is_some() => {
-                Keys::owned().act("f/z/s/i", "rate").always("esc", "close")
-            }
+                .always("esc", "exit")
+                .quits(),
+            Stage::Browse if self.detail.is_some() => Keys::owned()
+                .act("f/z/s/i", "rate")
+                .always("esc", "close")
+                .quits(),
             Stage::Browse if self.search.active => Keys::search(),
             Stage::Browse => {
                 let keys = Keys::new()

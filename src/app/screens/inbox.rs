@@ -405,6 +405,20 @@ impl Inbox {
         );
     }
 
+    /// Every state in which a field, a picker or a prompt owns the keyboard.
+    #[cfg(test)]
+    pub(crate) fn owned_states() -> Vec<Self> {
+        let rejecting = Self {
+            rejecting: Some(Rejecting {
+                id: 1,
+                prompt: "a task".into(),
+                reason: String::new(),
+            }),
+            ..Self::default()
+        };
+        vec![rejecting]
+    }
+
     pub fn keys(&self) -> Keys {
         if self.rejecting.is_some() {
             return Keys::owned().act("enter", "reject").always("esc", "cancel");
