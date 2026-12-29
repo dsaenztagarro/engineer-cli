@@ -1,0 +1,6 @@
+# Steps cargo-dist runs in the release workflow's build job before it builds.
+# The key lets cargo fetch the private cli-ui over SSH; how it is granted and rotated: https://github.com/dsaenztagarro/cli-ui#depending-on-it-from-another-repository
+- name: Load the cli-ui deploy key
+  uses: webfactory/ssh-agent@v0.9.1
+  with:
+    ssh-private-key: ${{ secrets.CLI_UI_DEPLOY_KEY }}

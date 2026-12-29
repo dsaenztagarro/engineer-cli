@@ -127,6 +127,10 @@ jobs:
             curl --proto '=https' --tlsv1.2 -sSf https://sh.rustup.rs | sh -s -- -y
             echo "$HOME/.cargo/bin" >> $GITHUB_PATH
           fi
+      - name: "Load the cli-ui deploy key"
+        uses: "webfactory/ssh-agent@v0.9.1"
+        with:
+          "ssh-private-key": "${{ secrets.CLI_UI_DEPLOY_KEY }}"
       - name: Install dist
         run: ${{ matrix.install_dist.run }}
       # Get the dist-manifest
