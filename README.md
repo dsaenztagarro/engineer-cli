@@ -80,6 +80,26 @@ Queue exit codes answer "does the queue need me?":
 `0` drained/empty · `3` queued, offline (not a failure — a cron job must not page on a tunnel) ·
 `4` a divergence is waiting on a choice · `5` replay failed.
 
+## Keys
+
+Every screen's footer names the keys it offers now, as ribbons that leave from the least used as the terminal narrows; a key the screen cannot act on yet stays in its place, unfilled.
+
+Between the header and the body, the row of views names the top-level places, Home, Timer, Week, Progress, Review, Inbox, Books, Notes and Activities, with the one you are in selected; a screen inside a view, such as a book, selects its view.
+
+| Keys | What they do |
+|---|---|
+| `g t` / `g T` | the next / previous view, wrapping |
+| `g c` | the timer |
+| `g h` `g w` `g p` `g r` `g i` `g b` `g n` `g a` | home, week, progress, review, inbox, books, notes, activities |
+| `g q` | the queue inspector |
+| `g g` / `G` | the top / bottom of a list |
+| `<Space>` | the leader: `1` home, `2` books, `3` progress, `t` timer, `a` new activity, `A` activities, `R` review, `n` notes, `c` quick note, `s` save the form |
+| `:` | the command line |
+| `?` | a one-line reminder of these keys, on any screen whose footer offers `<?> help` |
+
+Pressing `g` or `<Space>` leads the footer with that prefix and lists the keys that complete it; `Esc`, or any key that completes nothing, cancels it and does nothing else.
+A field, a picker or a prompt owns the keyboard: neither is a prefix there, and a key it does not use does nothing, never reaching the screen beneath it; where its footer offers `<q> quit`, `q` quits.
+
 ## How authentication works
 
 engineer-cli is a **native loopback client** (RFC 8252).

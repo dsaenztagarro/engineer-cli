@@ -8,13 +8,17 @@ use tokio::sync::mpsc::UnboundedSender;
 
 use crate::api::{ApiClient, ApiError, Book, BookStatus};
 use crate::app::action::{Action, BooksFilter};
+use crate::app::footer::Keys;
 use crate::app::screens::ScreenKind;
 use crate::messages;
-use crate::ui::notify::Level;
 use crate::ui::panel::{render_panel_state, PanelFailure, PanelState};
 use crate::ui::picker::{Picker, PickerItem};
 use crate::ui::search::{self, SearchBox};
-use crate::ui::{layout::bordered, theme, widgets};
+use crate::ui::theme::Palette;
+use crate::ui::widgets;
+use cli_ui::Level;
+use cli_ui::Styles;
+use cli_ui::{bordered, Focus};
 
 pub struct Books {
     pub items: Vec<Book>,
@@ -110,6 +114,8 @@ impl Books {
             KeyCode::Esc => Some(Action::BooksSearchCancel),
             KeyCode::Enter => Some(Action::BooksSearchSubmit),
             KeyCode::Backspace => Some(Action::BooksSearchBackspace),
+            KeyCode::Down => Some(Action::BooksMove(1)),
+            KeyCode::Up => Some(Action::BooksMove(-1)),
             KeyCode::Char(c) => Some(Action::BooksSearchInput(c)),
             _ => None,
         }
@@ -270,14 +276,14 @@ impl Books {
         self.state.selected().and_then(|i| self.items.get(i))
     }
 
-    pub fn render(&mut self, frame: &mut Frame, area: Rect) {
+    pub fn render(&mut self, frame: &mut Frame, area: Rect, palette: &Palette) {
         let label = match self.filter {
             BooksFilter::All => "all",
             BooksFilter::Reading => "reading",
             BooksFilter::Completed => "completed",
         };
         let title = search::title_with_query(&format!("Books · {label}"), &self.search);
-        let block = bordered(title);
+        let block = bordered(title, Focus::Idle, palette);
 
         if self.items.is_empty() {
             let state = if let Some(f) = &self.failure {
@@ -293,7 +299,7 @@ impl Books {
                     hint: Some("no books on this shelf".into()),
                 }
             };
-            render_panel_state(frame, area, block, &state);
+            render_panel_state(frame, area, block, &state, palette);
             return;
         }
 
@@ -301,50 +307,68 @@ impl Books {
             .items
             .iter()
             .map(|b| {
-                let mut spans = vec![widgets::status_pill(b.status), Span::raw("  ")];
+                let mut spans = vec![widgets::status_pill(b.status, palette), Span::raw("  ")];
                 spans.extend(search::highlight(
                     &b.title,
                     &self.search.query,
                     Style::default(),
+                    palette,
                 ));
                 spans.push(Span::styled(
                     format!("  · {}", b.author.clone().unwrap_or_default()),
-                    theme::muted(),
+                    palette.muted(),
                 ));
                 spans.push(Span::raw("    "));
                 let pct = b.progress_percent.unwrap_or(0.0);
-                spans.push(Span::styled(format!("{pct:>3.0}%"), theme::muted()));
+                spans.push(Span::styled(format!("{pct:>3.0}%"), palette.muted()));
                 ListItem::new(Line::from(spans))
             })
             .collect();
 
         let list = List::new(items)
             .block(block)
-            .highlight_style(theme::selection())
+            .highlight_style(palette.selection())
             .highlight_symbol("▌ ");
         frame.render_stateful_widget(list, area, &mut self.state);
 
         if let Some(p) = &self.picker {
-            p.render(frame, area);
+            p.render(frame, area, palette);
         }
     }
 
-    pub fn hints(&self) -> Line<'static> {
+    /// Every state in which a field, a picker or a prompt owns the keyboard.
+    #[cfg(test)]
+    pub(crate) fn owned_states() -> Vec<Self> {
+        let picker = Self {
+            picker: Some(Picker::new("open book", vec![PickerItem::new("SICP", 1)])),
+            ..Self::default()
+        };
+        let mut search = Self::default();
+        search.search.open();
+        vec![picker, search]
+    }
+
+    pub fn keys(&self) -> Keys {
         if self.picker.is_some() {
-            return Line::from(Span::styled(
-                "type to filter · ↑/↓ or ^n/^p move · ↵ open · Esc cancel",
-                theme::muted(),
-            ));
+            return Keys::owned()
+                .motion("^n/^p", "move")
+                .act("enter", "open")
+                .always("esc", "cancel");
         }
         if self.search.active {
-            return search::search_hints();
+            return Keys::search();
         }
-        let mut hints: Vec<(&str, &str)> = vec![("j/k", "move"), ("↵", "open"), ("/", "search")];
-        if !self.search.is_empty() {
-            hints.push(("n/N", "match"));
-        }
-        hints.extend([("f", "find"), ("1/2/3", "filter"), ("h", "back")]);
-        widgets::footer_hints(&hints)
+        let keys = Keys::new()
+            .motion("j/k", "move")
+            .act("enter", "open")
+            .act("/", "search");
+        let keys = match self.search.is_empty() {
+            true => keys,
+            false => keys.motion("n/N", "match"),
+        };
+        keys.act("f", "find")
+            .act("1/2/3", "filter")
+            .act("h", "back")
     }
 }
 
@@ -381,8 +405,9 @@ mod tests {
     }
 
     fn render(b: &mut Books) -> String {
+        let palette = &crate::ui::theme::tests::coloured();
         let mut t = Terminal::new(TestBackend::new(80, 16)).unwrap();
-        t.draw(|f| b.render(f, f.area())).unwrap();
+        t.draw(|f| b.render(f, f.area(), palette)).unwrap();
         t.backend()
             .buffer()
             .content()

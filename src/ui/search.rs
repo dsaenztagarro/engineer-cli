@@ -3,7 +3,8 @@
 use ratatui::style::Style;
 use ratatui::text::{Line, Span};
 
-use crate::ui::theme;
+use crate::ui::theme::Palette;
+use cli_ui::{Styles, Theme};
 
 #[derive(Debug, Default, Clone)]
 pub struct SearchBox {
@@ -47,11 +48,13 @@ pub fn title_with_query(base: &str, sb: &SearchBox) -> String {
     format!("{base} · /{}{}", sb.query, caret)
 }
 
-pub fn highlight(label: &str, query: &str, base: Style) -> Vec<Span<'static>> {
+pub fn highlight(label: &str, query: &str, base: Style, palette: &Palette) -> Vec<Span<'static>> {
     if query.is_empty() {
         return vec![Span::styled(label.to_string(), base)];
     }
-    let match_style = Style::default().bg(theme::ACCENT).fg(theme::INK_ON_FILL);
+    let match_style = Style::default()
+        .bg(palette.accent())
+        .fg(palette.text_inverse());
     let hay = label.to_lowercase();
     let needle = query.to_lowercase();
     let mut spans: Vec<Span<'static>> = Vec::new();
@@ -109,15 +112,8 @@ pub fn step_match(matches: &[usize], current: usize, dir: i32) -> Option<usize> 
     }
 }
 
-pub fn search_hints() -> Line<'static> {
-    Line::styled(
-        "type to search · ↵ apply · n/N next match · Esc cancel",
-        theme::muted(),
-    )
-}
-
-pub fn no_matches_line(query: &str) -> Line<'static> {
-    Line::styled(format!("no other matches for \"{query}\""), theme::muted())
+pub fn no_matches_line(query: &str, palette: &Palette) -> Line<'static> {
+    Line::styled(format!("no other matches for \"{query}\""), palette.muted())
 }
 
 #[cfg(test)]
@@ -140,11 +136,12 @@ mod tests {
 
     #[test]
     fn highlight_paints_case_insensitive_runs() {
+        let palette = &crate::ui::theme::tests::coloured();
         let base = Style::default();
-        let spans = highlight("The Rust Book", "rust", base);
+        let spans = highlight("The Rust Book", "rust", base, palette);
         assert_eq!(spans.len(), 3);
         assert_eq!(spans[1].content, "Rust");
-        assert_eq!(spans[1].style.bg, Some(theme::ACCENT));
+        assert_eq!(spans[1].style.bg, Some(palette.accent()));
     }
 
     #[test]

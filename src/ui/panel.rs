@@ -10,7 +10,8 @@ use ratatui::text::{Line, Span};
 use ratatui::widgets::{Block, Paragraph};
 use ratatui::Frame;
 
-use crate::ui::theme;
+use crate::ui::theme::Palette;
+use cli_ui::{Styles, Theme};
 
 pub enum PanelState {
     Loading,
@@ -35,17 +36,18 @@ pub fn render_panel_state(
     area: Rect,
     block: Block<'static>,
     state: &PanelState,
+    palette: &Palette,
 ) {
     let inner = block.inner(area);
     frame.render_widget(block, area);
 
     let lines: Vec<Line> = match state {
-        PanelState::Loading => vec![Line::styled("loading…", theme::muted())],
+        PanelState::Loading => vec![Line::styled("loading…", palette.muted())],
         PanelState::Empty { hint } => vec![Line::styled(
             hint.clone().unwrap_or_else(|| "nothing here yet".into()),
-            theme::muted(),
+            palette.muted(),
         )],
-        PanelState::Failed(f) => failure_lines(f),
+        PanelState::Failed(f) => failure_lines(f, palette),
     };
 
     let content_h = lines.len() as u16;
@@ -59,27 +61,27 @@ pub fn render_panel_state(
     frame.render_widget(Paragraph::new(lines).alignment(Alignment::Center), body);
 }
 
-fn failure_lines(f: &PanelFailure) -> Vec<Line<'static>> {
+fn failure_lines(f: &PanelFailure, palette: &Palette) -> Vec<Line<'static>> {
     let danger = Style::default()
-        .fg(theme::DANGER)
+        .fg(palette.error())
         .add_modifier(Modifier::BOLD);
     let key = Style::default()
-        .fg(theme::ACCENT)
+        .fg(palette.accent())
         .add_modifier(Modifier::BOLD);
 
     let mut recovery: Vec<Span<'static>> = vec![
         Span::styled(format!(" {} ", f.retry_key), key),
-        Span::styled("retry", theme::muted()),
+        Span::styled("retry", palette.muted()),
     ];
     if f.cached {
-        recovery.push(Span::styled("  ·  ", theme::muted()));
+        recovery.push(Span::styled("  ·  ", palette.muted()));
         recovery.push(Span::styled(" o ", key));
-        recovery.push(Span::styled("open last-cached", theme::muted()));
+        recovery.push(Span::styled("open last-cached", palette.muted()));
     }
 
     vec![
         Line::styled(format!("✖ {}", f.headline), danger),
-        Line::styled(f.reason.clone(), theme::muted()),
+        Line::styled(f.reason.clone(), palette.muted()),
         Line::from(recovery),
     ]
 }
@@ -92,11 +94,12 @@ mod tests {
     use ratatui::Terminal;
 
     fn draw(state: &PanelState) -> String {
+        let palette = &crate::ui::theme::tests::coloured();
         let mut terminal = Terminal::new(TestBackend::new(48, 8)).unwrap();
         terminal
             .draw(|f| {
                 let block = Block::default().borders(Borders::ALL).title(" Books ");
-                render_panel_state(f, f.area(), block, state);
+                render_panel_state(f, f.area(), block, state, palette);
             })
             .unwrap();
         terminal

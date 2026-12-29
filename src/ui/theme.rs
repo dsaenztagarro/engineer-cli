@@ -1,7 +1,7 @@
 use std::io::IsTerminal;
 
 use cli_ui::{GlyphForm, Glyphs, Theme};
-use ratatui::style::{Color, Modifier, Style};
+use ratatui::style::Color;
 
 use super::tokens;
 
@@ -29,20 +29,7 @@ impl Ink {
             Ink::Danger => tokens::ERROR,
         }
     }
-
-    pub const fn color(self) -> Color {
-        Color::Indexed(self.index())
-    }
 }
-
-pub const ACCENT: Color = Ink::Accent.color();
-pub const ACCENT_DIM: Color = Color::Indexed(tokens::ACCENT_DIM);
-pub const BORDER: Color = Color::Indexed(tokens::RULE);
-pub const MUTED: Color = Ink::Muted.color();
-pub const INK_ON_FILL: Color = Color::Indexed(tokens::TEXT_INVERSE);
-pub const SUCCESS: Color = Ink::Success.color();
-pub const WARN: Color = Ink::Warn.color();
-pub const DANGER: Color = Ink::Danger.color();
 
 /// One glyph decision of the token set in its three forms. A sequence's
 /// forms are its frames, one cell each.
@@ -58,6 +45,12 @@ pub struct Glyph {
 /// Colour only on a terminal, and never under `NO_COLOR`.
 fn colour_on(terminal: bool, no_color: bool) -> bool {
     terminal && !no_color
+}
+
+/// Whether `NO_COLOR` asks for no colour: set and not empty, as no-color.org
+/// defines it.
+fn no_color(value: Option<&std::ffi::OsStr>) -> bool {
+    value.is_some_and(|value| !value.is_empty())
 }
 
 /// The glyph form output is drawn in, and the signal that chose it.
@@ -121,17 +114,17 @@ impl Palette {
         Palette { colour, form }
     }
 
-    /// Colour from whether the output is a terminal and `NO_COLOR`; the form
-    /// from whether it is a terminal, the declared form and `LC_ALL`,
-    /// `LC_CTYPE` and `LANG`, in that order.
+    /// Colour from whether the output is a terminal and the value of
+    /// `NO_COLOR`; the form from whether it is a terminal, the declared form
+    /// and `LC_ALL`, `LC_CTYPE` and `LANG`, in that order.
     pub fn decide(
         terminal: bool,
-        no_color: bool,
+        no_color_var: Option<&std::ffi::OsStr>,
         declared: Option<GlyphForm>,
         [lc_all, lc_ctype, lang]: [Option<&str>; 3],
     ) -> Self {
         Palette::new(
-            colour_on(terminal, no_color),
+            colour_on(terminal, no_color(no_color_var)),
             glyph_form(terminal, declared, lc_all, lc_ctype, lang),
         )
     }
@@ -139,20 +132,30 @@ impl Palette {
     /// The palette of a headless verb's standard output, under the form the
     /// config declares.
     pub fn headless(declared: Option<GlyphForm>) -> Self {
-        let terminal = std::io::stdout().is_terminal();
+        Palette::from_env(std::io::stdout().is_terminal(), declared)
+    }
+
+    /// The palette of the screen, which draws on a terminal by the time it
+    /// draws at all.
+    pub fn screen(declared: Option<GlyphForm>) -> Self {
+        Palette::from_env(true, declared)
+    }
+
+    fn from_env(terminal: bool, declared: Option<GlyphForm>) -> Self {
         let var = |name| std::env::var(name).ok();
         let (lc_all, lc_ctype, lang) = (var("LC_ALL"), var("LC_CTYPE"), var("LANG"));
         let palette = Palette::decide(
             terminal,
-            std::env::var_os("NO_COLOR").is_some(),
+            std::env::var_os("NO_COLOR").as_deref(),
             declared,
             [lc_all.as_deref(), lc_ctype.as_deref(), lang.as_deref()],
         );
         tracing::debug!(
+            terminal,
             colour = palette.colour,
             glyphs = palette.form().word(),
             reason = palette.form.reason.word(),
-            "headless output decided"
+            "palette decided"
         );
         palette
     }
@@ -247,28 +250,10 @@ pub fn paint(s: &str, ink: Ink, palette: Palette) -> String {
     }
 }
 
-pub fn focused() -> Style {
-    Style::default().fg(ACCENT).add_modifier(Modifier::BOLD)
-}
-
-pub fn muted() -> Style {
-    Style::default().fg(MUTED)
-}
-
-pub fn header() -> Style {
-    Style::default().fg(ACCENT).add_modifier(Modifier::BOLD)
-}
-
-pub fn selection() -> Style {
-    Style::default()
-        .bg(ACCENT_DIM)
-        .fg(INK_ON_FILL)
-        .add_modifier(Modifier::BOLD)
-}
-
 #[cfg(test)]
 pub mod tests {
     use super::*;
+    use std::ffi::OsStr;
 
     const UTF8: Option<&str> = Some("en_GB.UTF-8");
 
@@ -349,8 +334,8 @@ pub mod tests {
 
     #[test]
     fn no_color_moves_the_colour_and_never_the_glyph_form() {
-        let with = Palette::decide(true, true, None, [None, None, UTF8]);
-        let without = Palette::decide(true, false, None, [None, None, UTF8]);
+        let with = Palette::decide(true, Some(OsStr::new("1")), None, [None, None, UTF8]);
+        let without = Palette::decide(true, None, None, [None, None, UTF8]);
         assert!(!with.coloured() && without.coloured());
         assert_eq!(with.form(), without.form());
     }
@@ -358,7 +343,7 @@ pub mod tests {
     #[test]
     fn the_locale_and_the_declared_form_move_the_glyph_form_and_never_the_colour() {
         for (declared, lang) in [(None, Some("C")), (Some(GlyphForm::Ascii), UTF8)] {
-            let palette = Palette::decide(true, false, declared, [None, None, lang]);
+            let palette = Palette::decide(true, None, declared, [None, None, lang]);
             assert_eq!(palette.form(), GlyphForm::Ascii);
             assert!(palette.coloured());
         }
@@ -372,6 +357,19 @@ pub mod tests {
     #[test]
     fn no_color_keeps_a_terminal_uncoloured() {
         assert!(!colour_on(true, true));
+    }
+
+    #[test]
+    fn no_color_set_and_not_empty_turns_colour_off_on_the_screen_and_in_headless_output_alike() {
+        for terminal in [true, false] {
+            let coloured = |value: Option<&str>| {
+                Palette::decide(terminal, value.map(OsStr::new), None, [None, None, UTF8])
+                    .coloured()
+            };
+            assert!(!coloured(Some("1")));
+            assert_eq!(coloured(Some("")), terminal, "empty is unset");
+            assert_eq!(coloured(None), terminal);
+        }
     }
 
     #[test]

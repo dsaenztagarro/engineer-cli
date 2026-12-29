@@ -9,9 +9,12 @@ use tui_input::Input;
 
 use crate::api::{ActivityCreate, ApiClient, FieldError};
 use crate::app::action::Action;
+use crate::app::footer::Keys;
 use crate::app::screens::{notify_seam_error, open_queued, QueuePaths, ScreenKind, ScreenMode};
-use crate::ui::notify::Level;
-use crate::ui::{layout::bordered, theme, widgets};
+use crate::ui::theme::Palette;
+use cli_ui::Level;
+use cli_ui::{bordered, Focus};
+use cli_ui::{Styles, Theme};
 
 const FIELDS: &[&str] = &["title", "kind", "duration", "notes"];
 
@@ -46,8 +49,14 @@ impl Default for ActivityNew {
 impl ActivityNew {
     pub fn on_enter(&mut self, _api: &ApiClient, _tx: &UnboundedSender<Action>) {}
 
-    pub fn mode(&self) -> ScreenMode {
-        self.mode
+    pub fn intercept_key(&mut self, key: crossterm::event::KeyEvent) -> Option<Action> {
+        if self.mode != ScreenMode::Insert {
+            return None;
+        }
+        Some(match key.code {
+            KeyCode::Esc => Action::ActivityLeaveInsert,
+            _ => Action::ActivityKey(key),
+        })
     }
 
     pub async fn handle(
@@ -159,8 +168,8 @@ impl ActivityNew {
         None
     }
 
-    pub fn render(&mut self, frame: &mut Frame, area: Rect) {
-        let outer = bordered("New activity");
+    pub fn render(&mut self, frame: &mut Frame, area: Rect, palette: &Palette) {
+        let outer = bordered("New activity", Focus::Idle, palette);
         let inner = outer.inner(area);
         frame.render_widget(outer, area);
 
@@ -174,11 +183,6 @@ impl ActivityNew {
                 Constraint::Min(0),
             ])
             .split(inner);
-
-        let mode = match self.mode {
-            ScreenMode::Normal => "NORMAL",
-            ScreenMode::Insert => "INSERT",
-        };
 
         for (i, name) in FIELDS.iter().enumerate() {
             let value = match i {
@@ -194,16 +198,16 @@ impl ActivityNew {
             let block = Block::default()
                 .borders(Borders::ALL)
                 .border_style(if is_focus {
-                    theme::focused()
+                    palette.emphasis()
                 } else {
-                    ratatui::style::Style::default().fg(theme::BORDER)
+                    ratatui::style::Style::default().fg(palette.rule())
                 })
                 .title(Span::styled(
                     title,
                     if err.is_some() {
-                        ratatui::style::Style::default().fg(theme::DANGER)
+                        ratatui::style::Style::default().fg(palette.error())
                     } else {
-                        theme::muted()
+                        palette.muted()
                     },
                 ));
             let body = if let Some(e) = err {
@@ -212,7 +216,7 @@ impl ActivityNew {
                     Span::raw("    "),
                     Span::styled(
                         format!("⚠ {}", e.detail),
-                        ratatui::style::Style::default().fg(theme::DANGER),
+                        ratatui::style::Style::default().fg(palette.error()),
                     ),
                 ])
             } else {
@@ -220,30 +224,26 @@ impl ActivityNew {
             };
             frame.render_widget(Paragraph::new(body).block(block), chunks[i]);
         }
-
-        let footer_text = format!(
-            "-- {} --     j/k field · i edit · Esc normal · :w / <Space>s submit",
-            mode
-        );
-        frame.render_widget(
-            Paragraph::new(Line::from(Span::styled(footer_text, theme::muted()))),
-            chunks[4],
-        );
     }
 
-    pub fn hints(&self) -> Line<'static> {
+    /// Every state in which a field, a picker or a prompt owns the keyboard.
+    #[cfg(test)]
+    pub(crate) fn owned_states() -> Vec<Self> {
+        vec![ActivityNew {
+            mode: ScreenMode::Insert,
+            ..Self::default()
+        }]
+    }
+
+    pub fn keys(&self) -> Keys {
         if matches!(self.mode, ScreenMode::Insert) {
-            return Line::from(Span::styled(
-                "INSERT · type · Esc to leave",
-                theme::focused(),
-            ));
+            return Keys::owned().mode("INSERT").always("esc", "leave");
         }
-        widgets::footer_hints(&[
-            ("j/k", "field"),
-            ("i", "edit"),
-            ("⎵s", "submit"),
-            ("Esc", "back"),
-        ])
+        Keys::new()
+            .motion("j/k", "field")
+            .act("i", "edit")
+            .act(":w", "submit")
+            .always("esc", "back")
     }
 }
 

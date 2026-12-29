@@ -9,10 +9,13 @@ use tokio::sync::mpsc::UnboundedSender;
 
 use crate::api::{ApiClient, ApiError, AuditSegment, SegmentUpdate};
 use crate::app::action::Action;
+use crate::app::footer::Keys;
 use crate::messages;
-use crate::ui::notify::Level;
 use crate::ui::panel::{render_panel_state, PanelFailure, PanelState};
-use crate::ui::{layout::bordered, theme, widgets};
+use crate::ui::theme::Palette;
+use cli_ui::Level;
+use cli_ui::{bordered, Focus};
+use cli_ui::{Styles, Theme};
 
 /// Display groups, in rendering order.
 fn group_of(segment: &AuditSegment) -> usize {
@@ -161,17 +164,17 @@ impl Audit {
         None
     }
 
-    pub fn render(&mut self, frame: &mut Frame, area: Rect) {
+    pub fn render(&mut self, frame: &mut Frame, area: Rect, palette: &Palette) {
         let title = if self.audit_count > 0 {
             format!("Segment audit · {} flagged", self.audit_count)
         } else {
             "Segment audit".to_string()
         };
-        let block = bordered(title);
+        let block = bordered(title, Focus::Idle, palette);
 
         if self.rows.is_empty() {
             if let Some(f) = &self.failure {
-                render_panel_state(frame, area, block, &PanelState::Failed(f.clone()));
+                render_panel_state(frame, area, block, &PanelState::Failed(f.clone()), palette);
                 return;
             }
             let inner = block.inner(area);
@@ -183,7 +186,7 @@ impl Audit {
                     Line::from(""),
                     Line::from(Span::styled(
                         "  clean log — no flags, no badge, anywhere",
-                        Style::default().fg(theme::SUCCESS),
+                        Style::default().fg(palette.notice_success()),
                     )),
                 ])
             };
@@ -217,17 +220,17 @@ impl Audit {
                         format!("{} {}", GROUP_TITLES[group], count),
                         Style::default()
                             .fg(match group {
-                                0 => theme::DANGER,
-                                1 => theme::WARN,
-                                _ => theme::ACCENT,
+                                0 => palette.error(),
+                                1 => palette.notice_warning(),
+                                _ => palette.accent(),
                             })
                             .add_modifier(Modifier::BOLD),
                     ),
-                    Span::styled(format!("   {}", fence_note(group)), theme::muted()),
+                    Span::styled(format!("   {}", fence_note(group)), palette.muted()),
                 ]));
             }
             let style = if i == self.selected {
-                theme::selection()
+                palette.selection()
             } else {
                 Style::default()
             };
@@ -252,7 +255,7 @@ impl Audit {
                     if i == self.selected {
                         style
                     } else {
-                        theme::muted()
+                        palette.muted()
                     },
                 ),
             ]));
@@ -260,15 +263,14 @@ impl Audit {
         frame.render_widget(Paragraph::new(lines), inner);
     }
 
-    pub fn hints(&self) -> Line<'static> {
-        widgets::footer_hints(&[
-            ("j/k", "move"),
-            ("f", "fix"),
-            ("a", "looks right"),
-            ("t", "trim"),
-            ("d", "delete (confirms)"),
-            ("h", "progress"),
-        ])
+    pub fn keys(&self) -> Keys {
+        Keys::new()
+            .motion("j/k", "move")
+            .act("f", "fix")
+            .act("a", "looks right")
+            .act("t", "trim")
+            .act("d", "delete (confirms)")
+            .act("h", "progress")
     }
 }
 
@@ -575,10 +577,11 @@ mod tests {
     }
 
     fn render_to_string(s: &mut Audit) -> String {
+        let palette = &crate::ui::theme::tests::coloured();
         use ratatui::backend::TestBackend;
         use ratatui::Terminal;
         let mut terminal = Terminal::new(TestBackend::new(80, 16)).unwrap();
-        terminal.draw(|f| s.render(f, f.area())).unwrap();
+        terminal.draw(|f| s.render(f, f.area(), palette)).unwrap();
         terminal
             .backend()
             .buffer()

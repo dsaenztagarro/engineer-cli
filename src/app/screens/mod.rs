@@ -5,14 +5,15 @@ use std::path::PathBuf;
 use crossterm::event::KeyEvent;
 use jiff::{ToSpan, Zoned};
 use ratatui::layout::Rect;
-use ratatui::text::Line;
 use ratatui::Frame;
 use tokio::sync::mpsc::UnboundedSender;
 
 use crate::api::ApiClient;
 use crate::app::action::Action;
+use crate::app::footer::Keys;
 use crate::queue::{QueueStore, QueuedClient};
-use crate::ui::notify::Level;
+use crate::ui::theme::Palette;
+use cli_ui::Level;
 
 pub mod activities;
 pub mod activity_new;
@@ -104,6 +105,50 @@ pub enum ScreenKind {
     Queue,
 }
 
+impl ScreenKind {
+    /// Every screen the application defines.
+    #[cfg(test)]
+    pub const ALL: [ScreenKind; 16] = [
+        Self::Login,
+        Self::Home,
+        Self::Books,
+        Self::BookDetail,
+        Self::ActivityNew,
+        Self::Activities,
+        Self::Progress,
+        Self::Timer,
+        Self::Notes,
+        Self::Review,
+        Self::Settings,
+        Self::Audit,
+        Self::Week,
+        Self::Inbox,
+        Self::Connect,
+        Self::Queue,
+    ];
+
+    pub fn title(self) -> &'static str {
+        match self {
+            Self::Login => "Sign in",
+            Self::Home => "Home",
+            Self::Books => "Books",
+            Self::BookDetail => "Book",
+            Self::ActivityNew => "New activity",
+            Self::Activities => "Activities",
+            Self::Progress => "Progress",
+            Self::Timer => "Timer",
+            Self::Notes => "Notes",
+            Self::Review => "Review",
+            Self::Settings => "Settings · Timer",
+            Self::Audit => "Progress · Segment audit",
+            Self::Week => "Week",
+            Self::Inbox => "Inbox",
+            Self::Connect => "Connect",
+            Self::Queue => "Queue",
+        }
+    }
+}
+
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum ScreenMode {
     Normal,
@@ -175,31 +220,7 @@ impl Screen {
     }
 
     pub fn title(&self) -> &'static str {
-        match self {
-            Self::Login(_) => "Sign in",
-            Self::Home(_) => "Home",
-            Self::Books(_) => "Books",
-            Self::BookDetail(_) => "Book",
-            Self::ActivityNew(_) => "New activity",
-            Self::Activities(_) => "Activities",
-            Self::Progress(_) => "Progress",
-            Self::Timer(_) => "Timer",
-            Self::Notes(_) => "Notes",
-            Self::Review(_) => "Review",
-            Self::Settings(_) => "Settings · Timer",
-            Self::Audit(_) => "Progress · Segment audit",
-            Self::Week(_) => "Week",
-            Self::Inbox(_) => "Inbox",
-            Self::Connect(_) => "Connect",
-            Self::Queue(_) => "Queue",
-        }
-    }
-
-    pub fn mode(&self) -> ScreenMode {
-        match self {
-            Self::ActivityNew(s) => s.mode(),
-            _ => ScreenMode::Normal,
-        }
+        self.kind().title()
     }
 
     pub fn on_enter(&mut self, api: &ApiClient, tx: &UnboundedSender<Action>) {
@@ -225,6 +246,8 @@ impl Screen {
 
     pub fn intercept_key(&mut self, key: KeyEvent) -> Option<Action> {
         match self {
+            Self::Login(s) => s.intercept_key(key),
+            Self::ActivityNew(s) => s.intercept_key(key),
             Self::Books(s) => s.intercept_key(key),
             Self::BookDetail(s) => s.intercept_key(key),
             Self::Activities(s) => s.intercept_key(key),
@@ -236,7 +259,7 @@ impl Screen {
             Self::Inbox(s) => s.intercept_key(key),
             Self::Connect(s) => s.intercept_key(key),
             Self::Queue(s) => s.intercept_key(key),
-            _ => None,
+            Self::Home(_) | Self::Settings(_) | Self::Audit(_) => None,
         }
     }
 
@@ -266,87 +289,86 @@ impl Screen {
         }
     }
 
-    pub fn render(&mut self, frame: &mut Frame, area: Rect) {
+    pub fn render(&mut self, frame: &mut Frame, area: Rect, palette: &Palette) {
         match self {
-            Self::Login(s) => s.render(frame, area),
-            Self::Home(s) => s.render(frame, area),
-            Self::Books(s) => s.render(frame, area),
-            Self::BookDetail(s) => s.render(frame, area),
-            Self::ActivityNew(s) => s.render(frame, area),
-            Self::Activities(s) => s.render(frame, area),
-            Self::Progress(s) => s.render(frame, area),
-            Self::Timer(s) => s.render(frame, area),
-            Self::Notes(s) => s.render(frame, area),
-            Self::Review(s) => s.render(frame, area),
-            Self::Settings(s) => s.render(frame, area),
-            Self::Audit(s) => s.render(frame, area),
-            Self::Week(s) => s.render(frame, area),
-            Self::Inbox(s) => s.render(frame, area),
-            Self::Connect(s) => s.render(frame, area),
-            Self::Queue(s) => s.render(frame, area),
+            Self::Login(s) => s.render(frame, area, palette),
+            Self::Home(s) => s.render(frame, area, palette),
+            Self::Books(s) => s.render(frame, area, palette),
+            Self::BookDetail(s) => s.render(frame, area, palette),
+            Self::ActivityNew(s) => s.render(frame, area, palette),
+            Self::Activities(s) => s.render(frame, area, palette),
+            Self::Progress(s) => s.render(frame, area, palette),
+            Self::Timer(s) => s.render(frame, area, palette),
+            Self::Notes(s) => s.render(frame, area, palette),
+            Self::Review(s) => s.render(frame, area, palette),
+            Self::Settings(s) => s.render(frame, area, palette),
+            Self::Audit(s) => s.render(frame, area, palette),
+            Self::Week(s) => s.render(frame, area, palette),
+            Self::Inbox(s) => s.render(frame, area, palette),
+            Self::Connect(s) => s.render(frame, area, palette),
+            Self::Queue(s) => s.render(frame, area, palette),
         }
     }
 
-    pub fn hints(&self, leader: bool, goto: bool, command: Option<&str>) -> Line<'static> {
-        if let Some(buf) = command {
-            return crate::app::command::render_line(buf);
+    /// Every state of a screen of `kind` in which a field, a picker or a
+    /// prompt owns the keyboard; the match makes a new screen say which it has.
+    #[cfg(test)]
+    pub fn owned_states(kind: ScreenKind) -> Vec<Screen> {
+        fn each<S>(states: Vec<S>, screen: fn(S) -> Screen) -> Vec<Screen> {
+            states.into_iter().map(screen).collect()
         }
-        if leader {
-            return crate::ui::widgets::footer_hints(&[
-                ("1", "home"),
-                ("2", "books"),
-                ("3", "progress"),
-                ("t", "timer"),
-                ("a", "+activity"),
-                ("A", "activities"),
-                ("R", "review"),
-                ("n", "notes"),
-                ("c", "+note"),
-                ("s", "save"),
-            ]);
+        match kind {
+            ScreenKind::Login => each(login::Login::owned_states(), Self::Login),
+            ScreenKind::Books => each(books::Books::owned_states(), Self::Books),
+            ScreenKind::BookDetail => {
+                each(book_detail::BookDetail::owned_states(), Self::BookDetail)
+            }
+            ScreenKind::ActivityNew => {
+                each(activity_new::ActivityNew::owned_states(), Self::ActivityNew)
+            }
+            ScreenKind::Activities => {
+                each(activities::Activities::owned_states(), Self::Activities)
+            }
+            ScreenKind::Progress => each(progress::Progress::owned_states(), Self::Progress),
+            ScreenKind::Timer => each(timer::Timer::owned_states(), Self::Timer),
+            ScreenKind::Notes => each(notes::Notes::owned_states(), Self::Notes),
+            ScreenKind::Review => each(review::Review::owned_states(), |s| {
+                Self::Review(Box::new(s))
+            }),
+            ScreenKind::Week => each(week::Week::owned_states(), Self::Week),
+            ScreenKind::Inbox => each(inbox::Inbox::owned_states(), Self::Inbox),
+            ScreenKind::Connect => each(connect::Connect::owned_states(), Self::Connect),
+            ScreenKind::Home | ScreenKind::Settings | ScreenKind::Audit | ScreenKind::Queue => {
+                Vec::new()
+            }
         }
-        if goto {
-            return crate::ui::widgets::footer_hints(&[
-                ("t", "timer"),
-                ("p", "progress"),
-                ("w", "week"),
-                ("r", "review"),
-                ("i", "inbox"),
-                ("q", "queue"),
-                ("h", "home"),
-                ("b", "books"),
-                ("n", "notes"),
-                ("a", "activities"),
-                ("g", "top"),
-            ]);
-        }
+    }
+
+    /// The keys the screen offers now.
+    pub fn keys(&self) -> Keys {
         match self {
-            Self::Login(s) => s.hints(),
-            Self::Home(_) => crate::ui::widgets::footer_hints(&[
-                ("r", "refresh"),
-                ("a", "+activity"),
-                ("g t", "timer"),
-                ("g p", "progress"),
-                ("g r", "review"),
-                ("i", "inbox"),
-                ("c", "+note"),
-                (":", "cmd"),
-                ("q", "quit"),
-            ]),
-            Self::Books(s) => s.hints(),
-            Self::BookDetail(s) => s.hints(),
-            Self::ActivityNew(s) => s.hints(),
-            Self::Activities(s) => s.hints(),
-            Self::Progress(s) => s.hints(),
-            Self::Timer(s) => s.hints(),
-            Self::Notes(s) => s.hints(),
-            Self::Review(s) => s.hints(),
-            Self::Settings(s) => s.hints(),
-            Self::Audit(s) => s.hints(),
-            Self::Week(s) => s.hints(),
-            Self::Inbox(s) => s.hints(),
-            Self::Connect(s) => s.hints(),
-            Self::Queue(s) => s.hints(),
+            Self::Login(s) => s.keys(),
+            Self::Home(_) => Keys::new()
+                .act("r", "refresh")
+                .act("a", "+activity")
+                .act("i", "inbox")
+                .act("c", "+note")
+                .always(":", "cmd")
+                .always("q", "quit"),
+            Self::Books(s) => s.keys(),
+            Self::BookDetail(s) => s.keys(),
+            Self::ActivityNew(s) => s.keys(),
+            Self::Activities(s) => s.keys(),
+            Self::Progress(s) => s.keys(),
+            Self::Timer(s) => s.keys(),
+            Self::Notes(s) => s.keys(),
+            Self::Review(s) => s.keys(),
+            Self::Settings(s) => s.keys(),
+            Self::Audit(s) => s.keys(),
+            Self::Week(s) => s.keys(),
+            Self::Inbox(s) => s.keys(),
+            Self::Connect(s) => s.keys(),
+            Self::Queue(s) => s.keys(),
         }
     }
 }
@@ -354,6 +376,65 @@ impl Screen {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// A guard on the source, not a behaviour: a test that walks every
+    /// screen walks `ScreenKind::ALL`, so a screen missing from it would go
+    /// untested without anything failing.
+    #[test]
+    fn every_screen_kind_is_in_all() {
+        let source = include_str!("mod.rs");
+        let body = source
+            .split("pub enum ScreenKind {")
+            .nth(1)
+            .and_then(|rest| rest.split('}').next())
+            .expect("the enum is declared here");
+        let declared: Vec<&str> = body
+            .split(',')
+            .map(str::trim)
+            .filter(|variant| !variant.is_empty())
+            .collect();
+        let listed: Vec<String> = ScreenKind::ALL.iter().map(|k| format!("{k:?}")).collect();
+        assert_eq!(declared, listed);
+    }
+
+    /// A guard on the source, not a behaviour: the ownership tests walk
+    /// `Screen::owned_states`, a list kept by hand, so a screen whose `keys`
+    /// gains a state that owns the keyboard must list a state that draws it.
+    #[test]
+    fn every_state_that_owns_the_keyboard_is_listed_for_the_ownership_tests() {
+        for kind in ScreenKind::ALL {
+            let source = match kind {
+                ScreenKind::Login => include_str!("login.rs"),
+                ScreenKind::Home => include_str!("home.rs"),
+                ScreenKind::Books => include_str!("books.rs"),
+                ScreenKind::BookDetail => include_str!("book_detail.rs"),
+                ScreenKind::ActivityNew => include_str!("activity_new.rs"),
+                ScreenKind::Activities => include_str!("activities.rs"),
+                ScreenKind::Progress => include_str!("progress.rs"),
+                ScreenKind::Timer => include_str!("timer.rs"),
+                ScreenKind::Notes => include_str!("notes.rs"),
+                ScreenKind::Review => include_str!("review.rs"),
+                ScreenKind::Settings => include_str!("settings.rs"),
+                ScreenKind::Audit => include_str!("audit.rs"),
+                ScreenKind::Week => include_str!("week.rs"),
+                ScreenKind::Inbox => include_str!("inbox.rs"),
+                ScreenKind::Connect => include_str!("connect.rs"),
+                ScreenKind::Queue => include_str!("queue.rs"),
+            };
+            let code = source.split("mod tests {").next().unwrap();
+            let sites =
+                code.matches("Keys::owned()").count() + code.matches("Keys::search()").count();
+            let footers: std::collections::BTreeSet<String> = Screen::owned_states(kind)
+                .iter()
+                .map(|state| state.keys().text())
+                .collect();
+            assert!(
+                footers.len() >= sites,
+                "{kind:?}: {sites} states own the keyboard, {} are listed",
+                footers.len()
+            );
+        }
+    }
 
     #[test]
     fn a_week_offset_steps_whole_iso_weeks_from_this_one() {

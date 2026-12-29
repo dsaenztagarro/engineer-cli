@@ -6,7 +6,7 @@ use crate::api::{
 use crate::app::screens::review::Rating;
 use crate::app::screens::ScreenKind;
 use crate::queue::{Intent, ReplayReport};
-use crate::ui::notify::Level;
+use cli_ui::Level;
 
 #[derive(Debug)]
 pub enum Action {

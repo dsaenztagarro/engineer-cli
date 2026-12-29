@@ -2,38 +2,42 @@ use ratatui::style::{Color, Modifier, Style};
 use ratatui::text::{Line, Span};
 
 use crate::api::BookStatus;
-use crate::ui::theme;
+use crate::ui::theme::Palette;
+use cli_ui::{Styles, Theme};
 
-pub fn status_pill(status: BookStatus) -> Span<'static> {
+pub fn status_pill(status: BookStatus, palette: &Palette) -> Span<'static> {
     let (label, fg) = match status {
-        BookStatus::Reading => (" reading ", theme::ACCENT),
-        BookStatus::Completed => (" done ", theme::SUCCESS),
-        BookStatus::Unread => (" unread ", theme::MUTED),
-        BookStatus::OnHold => (" hold ", theme::WARN),
-        BookStatus::Abandoned => (" stop ", theme::DANGER),
+        BookStatus::Reading => (" reading ", palette.accent()),
+        BookStatus::Completed => (" done ", palette.notice_success()),
+        BookStatus::Unread => (" unread ", palette.text_secondary()),
+        BookStatus::OnHold => (" hold ", palette.notice_warning()),
+        BookStatus::Abandoned => (" stop ", palette.error()),
     };
-    Span::styled(label, Style::default().fg(theme::INK_ON_FILL).bg(fg))
+    Span::styled(label, Style::default().fg(palette.text_inverse()).bg(fg))
 }
 
-pub fn activity_status_pill(status: Option<&str>) -> Span<'static> {
+pub fn activity_status_pill(status: Option<&str>, palette: &Palette) -> Span<'static> {
     let s = status.unwrap_or("").trim().to_ascii_lowercase();
     let (label, fg): (String, Color) = if s.is_empty() {
-        (" logged ".into(), theme::MUTED)
+        (" logged ".into(), palette.text_secondary())
     } else if s.contains("complet") || s == "done" {
-        (" done ".into(), theme::SUCCESS)
+        (" done ".into(), palette.notice_success())
     } else if s.contains("progress") || s.contains("started") || s.contains("active") {
-        (" active ".into(), theme::ACCENT)
+        (" active ".into(), palette.accent())
     } else if s.contains("plan") || s.contains("pending") || s.contains("todo") {
-        (" planned ".into(), theme::MUTED)
+        (" planned ".into(), palette.text_secondary())
     } else if s.contains("abandon") || s.contains("cancel") || s.contains("drop") {
-        (" stopped ".into(), theme::DANGER)
+        (" stopped ".into(), palette.error())
     } else {
-        (format!(" {} ", s.replace('_', " ")), theme::MUTED)
+        (
+            format!(" {} ", s.replace('_', " ")),
+            palette.text_secondary(),
+        )
     };
-    Span::styled(label, Style::default().fg(theme::INK_ON_FILL).bg(fg))
+    Span::styled(label, Style::default().fg(palette.text_inverse()).bg(fg))
 }
 
-pub fn progress_bar(pct: f32, width: usize) -> Line<'static> {
+pub fn progress_bar(pct: f32, width: usize, palette: &Palette) -> Line<'static> {
     let pct = pct.clamp(0.0, 100.0);
     let filled = (pct / 100.0) * width as f32;
     let full = filled.floor() as usize;
@@ -51,7 +55,7 @@ pub fn progress_bar(pct: f32, width: usize) -> Line<'static> {
     let empty = width.saturating_sub(full + if partial.is_empty() { 0 } else { 1 });
     let bar = format!("{}{}{}", "█".repeat(full), partial, "·".repeat(empty));
     Line::from(vec![
-        Span::styled(bar, Style::default().fg(theme::ACCENT)),
+        Span::styled(bar, Style::default().fg(palette.accent())),
         Span::raw(format!("  {pct:>3.0}%")),
     ])
 }
@@ -62,6 +66,7 @@ pub fn pace_bar(
     width: usize,
     color: Color,
     show_tick: bool,
+    palette: &Palette,
 ) -> Vec<Span<'static>> {
     let filled = (fraction.clamp(0.0, 1.0) * width as f64).round() as usize;
     let now_col = if show_tick && width > 0 {
@@ -71,8 +76,8 @@ pub fn pace_bar(
         None
     };
     let fill_style = Style::default().fg(color);
-    let empty_style = Style::default().fg(theme::BORDER);
-    let tick_style = theme::muted();
+    let empty_style = Style::default().fg(palette.rule());
+    let tick_style = palette.muted();
 
     let mut spans: Vec<Span<'static>> = Vec::new();
     let mut buf = String::new();
@@ -112,6 +117,7 @@ pub fn timer_cell(
     elapsed_secs: i64,
     narrow: bool,
     offer: bool,
+    palette: &Palette,
 ) -> Option<Vec<Span<'static>>> {
     if !t.running {
         return None;
@@ -123,51 +129,60 @@ pub fn timer_cell(
 
     let mut spans: Vec<Span<'static>> = Vec::new();
     if t.idle == Some(true) {
-        spans.push(Span::styled("◐ ", bold(theme::WARN)));
-        spans.push(Span::styled(time, bold(theme::WARN)));
+        spans.push(Span::styled("◐ ", bold(palette.notice_warning())));
+        spans.push(Span::styled(time, bold(palette.notice_warning())));
         if !narrow {
             spans.push(Span::raw(" "));
             spans.push(Span::styled(
                 " idle ",
-                Style::default().fg(theme::INK_ON_FILL).bg(theme::WARN),
+                Style::default()
+                    .fg(palette.text_inverse())
+                    .bg(palette.notice_warning()),
             ));
         }
     } else if t.paused {
-        spans.push(Span::styled("‖ ", bold(theme::WARN)));
-        spans.push(Span::styled(time, bold(theme::MUTED)));
+        spans.push(Span::styled("‖ ", bold(palette.notice_warning())));
+        spans.push(Span::styled(time, bold(palette.text_secondary())));
         if !narrow {
-            spans.push(Span::styled(" paused", theme::muted()));
+            spans.push(Span::styled(" paused", palette.muted()));
         }
     } else if on_break {
-        spans.push(Span::styled("○ ", bold(theme::MUTED)));
-        spans.push(Span::styled(format!("break {time}"), bold(theme::MUTED)));
+        spans.push(Span::styled("○ ", bold(palette.text_secondary())));
+        spans.push(Span::styled(
+            format!("break {time}"),
+            bold(palette.text_secondary()),
+        ));
         if offer && !narrow {
             spans.push(Span::raw(" "));
             spans.push(Span::styled(
                 " work? ",
-                Style::default().fg(theme::INK_ON_FILL).bg(theme::ACCENT),
+                Style::default()
+                    .fg(palette.text_inverse())
+                    .bg(palette.accent()),
             ));
         } else if !narrow {
-            spans.push(Span::styled(" not counting", theme::muted()));
+            spans.push(Span::styled(" not counting", palette.muted()));
         }
     } else if t.over {
-        spans.push(Span::styled("● ", bold(theme::WARN)));
-        spans.push(Span::styled(time, bold(theme::WARN)));
+        spans.push(Span::styled("● ", bold(palette.notice_warning())));
+        spans.push(Span::styled(time, bold(palette.notice_warning())));
         if !narrow {
             spans.push(Span::raw(" "));
             spans.push(Span::styled(
                 " over ",
-                Style::default().fg(theme::INK_ON_FILL).bg(theme::WARN),
+                Style::default()
+                    .fg(palette.text_inverse())
+                    .bg(palette.notice_warning()),
             ));
             if let Some(label) = t.label.as_deref() {
                 spans.push(Span::styled(
                     format!(" {}", truncate_label(label, 24)),
-                    theme::muted(),
+                    palette.muted(),
                 ));
             }
         }
     } else if focus {
-        spans.push(Span::styled("◆ ", bold(theme::ACCENT)));
+        spans.push(Span::styled("◆ ", bold(palette.accent())));
         spans.push(Span::styled(
             time,
             Style::default().add_modifier(Modifier::BOLD),
@@ -176,7 +191,9 @@ pub fn timer_cell(
             spans.push(Span::raw(" "));
             spans.push(Span::styled(
                 " break? ",
-                Style::default().fg(theme::INK_ON_FILL).bg(theme::ACCENT),
+                Style::default()
+                    .fg(palette.text_inverse())
+                    .bg(palette.accent()),
             ));
         }
         if !narrow {
@@ -185,12 +202,12 @@ pub fn timer_cell(
             let done = t.intervals_completed.unwrap_or(0) as usize;
             spans.push(Span::styled(
                 format!(" {}", "●".repeat(done)),
-                Style::default().fg(theme::SUCCESS),
+                Style::default().fg(palette.notice_success()),
             ));
-            spans.push(Span::styled("●", Style::default().fg(theme::ACCENT)));
+            spans.push(Span::styled("●", Style::default().fg(palette.accent())));
         }
     } else {
-        spans.push(Span::styled("● ", bold(theme::SUCCESS)));
+        spans.push(Span::styled("● ", bold(palette.notice_success())));
         spans.push(Span::styled(
             time,
             Style::default().add_modifier(Modifier::BOLD),
@@ -200,14 +217,14 @@ pub fn timer_cell(
                 if let Some(label) = t.label.as_deref() {
                     spans.push(Span::styled(
                         format!(" {}", truncate_label(label, 24)),
-                        theme::muted(),
+                        palette.muted(),
                     ));
                 }
             } else {
                 spans.push(Span::styled(
                     " untitled",
                     Style::default()
-                        .fg(theme::MUTED)
+                        .fg(palette.text_secondary())
                         .add_modifier(Modifier::ITALIC),
                 ));
             }
@@ -223,21 +240,6 @@ fn truncate_label(label: &str, max: usize) -> String {
         let cut: String = label.chars().take(max.saturating_sub(1)).collect();
         format!("{cut}…")
     }
-}
-
-pub fn footer_hints(hints: &[(&str, &str)]) -> Line<'static> {
-    let mut spans: Vec<Span<'static>> = Vec::with_capacity(hints.len() * 3);
-    for (i, (key, label)) in hints.iter().enumerate() {
-        if i > 0 {
-            spans.push(Span::styled("  ·  ", theme::muted()));
-        }
-        spans.push(Span::styled(
-            format!(" {key} "),
-            Style::default().fg(theme::INK_ON_FILL).bg(theme::ACCENT),
-        ));
-        spans.push(Span::raw(format!(" {label}")));
-    }
-    Line::from(spans)
 }
 
 #[cfg(test)]
@@ -276,6 +278,7 @@ mod tests {
 
     #[test]
     fn timer_cell_running_shows_green_dot_time_and_title() {
+        let palette = &crate::ui::theme::tests::coloured();
         let cell = timer_cell(
             &snap(serde_json::json!({
                 "running": true, "bound": true, "label": "Read DDIA ch.7"
@@ -283,19 +286,22 @@ mod tests {
             272,
             false,
             false,
+            palette,
         )
         .expect("running renders a cell");
-        assert_eq!(cell[0].style.fg, Some(theme::SUCCESS));
+        assert_eq!(cell[0].style.fg, Some(palette.notice_success()));
         assert_eq!(cell_text(Some(cell)), "● 04:32 Read DDIA ch.7");
     }
 
     #[test]
     fn timer_cell_unbound_reads_untitled_in_italics() {
+        let palette = &crate::ui::theme::tests::coloured();
         let cell = timer_cell(
             &snap(serde_json::json!({ "running": true, "bound": false })),
             849,
             false,
             false,
+            palette,
         )
         .unwrap();
         let last = cell.last().unwrap();
@@ -305,35 +311,43 @@ mod tests {
 
     #[test]
     fn timer_cell_paused_freezes_the_clock_muted() {
+        let palette = &crate::ui::theme::tests::coloured();
         let cell = timer_cell(
             &snap(serde_json::json!({ "running": true, "paused": true })),
             3661,
             false,
             false,
+            palette,
         )
         .unwrap();
-        assert_eq!(cell[0].style.fg, Some(theme::WARN));
-        assert_eq!(cell[1].style.fg, Some(theme::MUTED));
+        assert_eq!(cell[0].style.fg, Some(palette.notice_warning()));
+        assert_eq!(cell[1].style.fg, Some(palette.text_secondary()));
         assert_eq!(cell_text(Some(cell)), "‖ 1:01:01 paused");
     }
 
     #[test]
     fn timer_cell_idle_wears_the_amber_pill() {
+        let palette = &crate::ui::theme::tests::coloured();
         let cell = timer_cell(
             &snap(serde_json::json!({ "running": true, "idle": true })),
             9660,
             false,
             false,
+            palette,
         )
         .unwrap();
         let text = cell_text(Some(cell.clone()));
         assert!(text.contains("◐"), "{text}");
         assert!(text.contains(" idle "), "{text}");
-        assert_eq!(cell.last().unwrap().style.bg, Some(theme::WARN));
+        assert_eq!(
+            cell.last().unwrap().style.bg,
+            Some(palette.notice_warning())
+        );
     }
 
     #[test]
     fn timer_cell_focus_work_counts_pomodoro_dots() {
+        let palette = &crate::ui::theme::tests::coloured();
         let cell = timer_cell(
             &snap(serde_json::json!({
                 "running": true, "mode": "focus", "phase": "work",
@@ -342,6 +356,7 @@ mod tests {
             1928,
             false,
             false,
+            palette,
         )
         .unwrap();
         let text = cell_text(Some(cell));
@@ -351,6 +366,7 @@ mod tests {
 
     #[test]
     fn timer_cell_offer_pills_flag_the_finished_phase() {
+        let palette = &crate::ui::theme::tests::coloured();
         let work = timer_cell(
             &snap(serde_json::json!({
                 "running": true, "mode": "focus", "phase": "work"
@@ -358,6 +374,7 @@ mod tests {
             3000,
             false,
             true,
+            palette,
         )
         .unwrap();
         assert!(cell_text(Some(work)).contains(" break? "));
@@ -369,6 +386,7 @@ mod tests {
             600,
             false,
             true,
+            palette,
         )
         .unwrap();
         assert!(cell_text(Some(brk)).contains(" work? "));
@@ -376,6 +394,7 @@ mod tests {
 
     #[test]
     fn timer_cell_over_wears_the_amber_pill() {
+        let palette = &crate::ui::theme::tests::coloured();
         let cell = timer_cell(
             &snap(serde_json::json!({
                 "running": true, "bound": true, "label": "Raft",
@@ -384,15 +403,17 @@ mod tests {
             8320,
             false,
             false,
+            palette,
         )
         .unwrap();
         let text = cell_text(Some(cell.clone()));
         assert!(text.contains(" over "), "{text}");
-        assert_eq!(cell[0].style.fg, Some(theme::WARN));
+        assert_eq!(cell[0].style.fg, Some(palette.notice_warning()));
     }
 
     #[test]
     fn timer_cell_break_is_muted_and_not_counting() {
+        let palette = &crate::ui::theme::tests::coloured();
         let cell = timer_cell(
             &snap(serde_json::json!({
                 "running": true, "mode": "focus", "phase": "break"
@@ -400,6 +421,7 @@ mod tests {
             252,
             false,
             false,
+            palette,
         )
         .unwrap();
         assert_eq!(cell_text(Some(cell)), "○ break 04:12 not counting");
@@ -407,6 +429,7 @@ mod tests {
 
     #[test]
     fn timer_cell_narrow_is_glyph_and_clock_only() {
+        let palette = &crate::ui::theme::tests::coloured();
         let cell = timer_cell(
             &snap(serde_json::json!({
                 "running": true, "bound": true, "label": "Read DDIA ch.7"
@@ -414,6 +437,7 @@ mod tests {
             3134,
             true,
             false,
+            palette,
         )
         .unwrap();
         assert_eq!(cell_text(Some(cell)), "● 52:14");
@@ -421,11 +445,13 @@ mod tests {
 
     #[test]
     fn timer_cell_absent_is_nothing() {
+        let palette = &crate::ui::theme::tests::coloured();
         assert!(timer_cell(
             &snap(serde_json::json!({ "running": false })),
             0,
             false,
-            false
+            false,
+            palette,
         )
         .is_none());
     }
@@ -441,26 +467,41 @@ mod tests {
 
     #[test]
     fn an_absent_activity_status_reads_logged() {
-        assert_eq!(activity_status_pill(None).content, " logged ");
-        assert_eq!(activity_status_pill(Some("  ")).content, " logged ");
+        let palette = &crate::ui::theme::tests::coloured();
+        assert_eq!(activity_status_pill(None, palette).content, " logged ");
+        assert_eq!(
+            activity_status_pill(Some("  "), palette).content,
+            " logged "
+        );
     }
 
     #[test]
     fn an_unrecognised_activity_status_renders_literally_rather_than_dropped() {
-        let pill = activity_status_pill(Some("Under_Review"));
+        let palette = &crate::ui::theme::tests::coloured();
+        let pill = activity_status_pill(Some("Under_Review"), palette);
         assert_eq!(pill.content, " under review ");
-        assert_eq!(pill.style.bg, Some(theme::MUTED));
+        assert_eq!(pill.style.bg, Some(palette.text_secondary()));
     }
 
     #[test]
     fn known_activity_statuses_fold_onto_the_pill_vocabulary() {
-        assert_eq!(activity_status_pill(Some("completed")).content, " done ");
+        let palette = &crate::ui::theme::tests::coloured();
         assert_eq!(
-            activity_status_pill(Some("in_progress")).content,
+            activity_status_pill(Some("completed"), palette).content,
+            " done "
+        );
+        assert_eq!(
+            activity_status_pill(Some("in_progress"), palette).content,
             " active "
         );
-        assert_eq!(activity_status_pill(Some("planned")).content, " planned ");
-        assert_eq!(activity_status_pill(Some("abandoned")).content, " stopped ");
+        assert_eq!(
+            activity_status_pill(Some("planned"), palette).content,
+            " planned "
+        );
+        assert_eq!(
+            activity_status_pill(Some("abandoned"), palette).content,
+            " stopped "
+        );
     }
 
     fn bar_text(spans: &[Span<'static>]) -> String {
@@ -469,19 +510,22 @@ mod tests {
 
     #[test]
     fn the_pace_bar_fills_to_actual_and_ticks_where_the_week_sits() {
-        let bar = pace_bar(0.5, 0.8, 10, theme::SUCCESS, true);
+        let palette = &crate::ui::theme::tests::coloured();
+        let bar = pace_bar(0.5, 0.8, 10, palette.notice_success(), true, palette);
         assert_eq!(bar_text(&bar), "█████···╎·");
     }
 
     #[test]
     fn the_pace_bar_without_a_tick_is_fill_and_track_only() {
-        let bar = pace_bar(1.0, 0.8, 10, theme::SUCCESS, false);
+        let palette = &crate::ui::theme::tests::coloured();
+        let bar = pace_bar(1.0, 0.8, 10, palette.notice_success(), false, palette);
         assert_eq!(bar_text(&bar), "██████████");
     }
 
     #[test]
     fn the_progress_bar_draws_partial_cells_and_the_percent() {
-        let line = progress_bar(42.0, 10);
+        let palette = &crate::ui::theme::tests::coloured();
+        let line = progress_bar(42.0, 10, palette);
         let text: String = line.spans.iter().map(|s| s.content.to_string()).collect();
         assert_eq!(text, "████▏·····   42%");
     }

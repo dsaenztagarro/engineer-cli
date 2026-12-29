@@ -11,12 +11,15 @@ use tokio::sync::mpsc::UnboundedSender;
 
 use crate::api::ApiClient;
 use crate::app::action::Action;
+use crate::app::footer::Keys;
 use crate::app::screens::ScreenKind;
 use crate::messages;
 use crate::queue::{self, view, Intent, IntentState, QueueStore, QueuedClient};
-use crate::ui::notify::Level;
 use crate::ui::panel::{render_panel_state, PanelFailure, PanelState};
-use crate::ui::{layout::bordered, theme, widgets};
+use crate::ui::theme::Palette;
+use cli_ui::Level;
+use cli_ui::{bordered, Focus};
+use cli_ui::{Styles, Theme};
 
 use super::{notify_seam_error, open_queued, QueuePaths};
 
@@ -141,7 +144,7 @@ impl Queue {
         }
     }
 
-    pub fn render(&mut self, frame: &mut Frame, area: Rect) {
+    pub fn render(&mut self, frame: &mut Frame, area: Rect, palette: &Palette) {
         let now = jiff::Timestamp::now().as_second();
         let depth = self.intents.len();
         let title = match self.intents.first() {
@@ -151,7 +154,7 @@ impl Queue {
             ),
             None => "Queue".to_string(),
         };
-        let block = bordered(title);
+        let block = bordered(title, Focus::Idle, palette);
 
         if self.intents.is_empty() {
             let state = if let Some(f) = &self.failure {
@@ -163,7 +166,7 @@ impl Queue {
                     hint: Some("queue empty · everything synced".into()),
                 }
             };
-            render_panel_state(frame, area, block, &state);
+            render_panel_state(frame, area, block, &state, palette);
             return;
         }
 
@@ -174,7 +177,11 @@ impl Queue {
         frame.render_widget(block, area);
 
         let [h_id, h_intent, h_target, h_age, h_state] = view::HEADERS;
-        let rows: Vec<Row> = self.intents.iter().map(|i| intent_row(i, now)).collect();
+        let rows: Vec<Row> = self
+            .intents
+            .iter()
+            .map(|i| intent_row(i, now, palette))
+            .collect();
         let table = Table::new(
             rows,
             [
@@ -185,8 +192,8 @@ impl Queue {
                 Constraint::Min(10),    // STATE (+ a parked reason)
             ],
         )
-        .header(Row::new(vec![h_id, h_intent, h_target, h_age, h_state]).style(theme::header()))
-        .row_highlight_style(theme::selection())
+        .header(Row::new(vec![h_id, h_intent, h_target, h_age, h_state]).style(palette.emphasis()))
+        .row_highlight_style(palette.selection())
         .highlight_symbol("▌ ");
         let mut state = TableState::default();
         state.select(Some(self.selected));
@@ -197,35 +204,35 @@ impl Queue {
                 Line::from(""),
                 Line::from(Span::styled(
                     "Replays automatically on reconnect · a look, not a sync manager.",
-                    theme::muted(),
+                    palette.muted(),
                 )),
             ]),
             chunks[1],
         );
     }
 
-    pub fn hints(&self) -> Line<'static> {
-        widgets::footer_hints(&[
-            ("j/k", "move"),
-            ("r", "retry"),
-            ("x", "drop"),
-            ("⏎", "reconcile"),
-            ("q", "close"),
-        ])
+    pub fn keys(&self) -> Keys {
+        let diverged = self.current().is_some_and(Intent::is_diverged);
+        Keys::new()
+            .motion("j/k", "move")
+            .act("r", "retry")
+            .act_if(diverged, "x", "drop")
+            .act_if(diverged, "enter", "reconcile")
+            .always("q", "close")
     }
 }
 
-fn intent_row(intent: &Intent, now: i64) -> Row<'static> {
+fn intent_row(intent: &Intent, now: i64, palette: &Palette) -> Row<'static> {
     let r = view::row(intent, now);
     let (state_text, state_style) = match &intent.state {
-        IntentState::Pending => (r.state.to_string(), Style::default().fg(theme::ACCENT)),
+        IntentState::Pending => (r.state.to_string(), Style::default().fg(palette.accent())),
         IntentState::Diverged { .. } => (
             r.state.to_string(),
             Style::default()
-                .fg(theme::DANGER)
+                .fg(palette.error())
                 .add_modifier(Modifier::BOLD),
         ),
-        IntentState::Parked { reason } => (format!("{} · {reason}", r.state), theme::muted()),
+        IntentState::Parked { reason } => (format!("{} · {reason}", r.state), palette.muted()),
     };
     let row = Row::new(vec![
         Cell::from(r.id),
@@ -235,7 +242,7 @@ fn intent_row(intent: &Intent, now: i64) -> Row<'static> {
         Cell::from(state_text).style(state_style),
     ]);
     if intent.is_parked() {
-        row.style(theme::muted())
+        row.style(palette.muted())
     } else {
         row
     }
@@ -390,10 +397,11 @@ mod tests {
     }
 
     fn render(s: &mut Queue) -> String {
+        let palette = &crate::ui::theme::tests::coloured();
         use ratatui::backend::TestBackend;
         use ratatui::Terminal;
         let mut terminal = Terminal::new(TestBackend::new(100, 24)).unwrap();
-        terminal.draw(|f| s.render(f, f.area())).unwrap();
+        terminal.draw(|f| s.render(f, f.area(), palette)).unwrap();
         terminal
             .backend()
             .buffer()
@@ -597,6 +605,41 @@ mod tests {
             "pending refuses drop"
         );
         assert!(!s.confirm_drop, "a pending row never arms");
+    }
+
+    #[tokio::test]
+    async fn drop_and_reconcile_keep_their_place_unfilled_until_a_diverged_row_is_selected() {
+        let (tx, _rx) = mpsc::unbounded_channel();
+        let paths = scratch_paths();
+        let store = store_at(&paths);
+        store
+            .enqueue(IntentKind::SegmentCreate {
+                activity_id: 9,
+                started_at: "2026-07-15T14:02:00Z".parse().unwrap(),
+                minutes: 45,
+            })
+            .unwrap();
+        let mut s = screen(paths);
+        feed(
+            &mut s,
+            &dead_api(),
+            &tx,
+            Action::QueueLoaded(store.intents().unwrap()),
+        )
+        .await;
+        let pending = s.keys();
+        assert!(pending.text().contains("<x> drop"), "{}", pending.text());
+        assert_eq!(pending.unavailable(), ["x", "enter"]);
+
+        diverge_first(&store);
+        feed(
+            &mut s,
+            &dead_api(),
+            &tx,
+            Action::QueueLoaded(store.intents().unwrap()),
+        )
+        .await;
+        assert!(s.keys().unavailable().is_empty());
     }
 
     #[tokio::test]

@@ -5,7 +5,8 @@ use ratatui::text::{Line, Span};
 
 use crate::app::screens::timer::TimerVerb;
 use crate::app::screens::ScreenKind;
-use crate::ui::theme;
+use crate::ui::theme::Palette;
+use cli_ui::{Styles, Theme};
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Kind {
@@ -445,18 +446,18 @@ pub fn hint(input: &str) -> Hint {
     }
 }
 
-pub fn render_line(input: &str) -> Line<'static> {
+pub fn render_line(input: &str, palette: &Palette) -> Line<'static> {
     let mut spans = vec![
-        Span::styled(":", theme::focused()),
+        Span::styled(":", palette.emphasis()),
         Span::raw(input.to_string()),
-        Span::styled("█", theme::muted()),
+        Span::styled("█", palette.muted()),
     ];
     let h = hint(input);
     if !h.text.is_empty() {
         let style = if h.warn {
-            Style::default().fg(theme::WARN)
+            Style::default().fg(palette.notice_warning())
         } else {
-            theme::muted()
+            palette.muted()
         };
         spans.push(Span::styled(format!("   {}", h.text), style));
     }

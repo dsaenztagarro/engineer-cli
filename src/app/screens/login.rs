@@ -1,3 +1,4 @@
+use crossterm::event::{KeyCode, KeyEvent};
 use ratatui::layout::{Alignment, Constraint, Direction, Layout, Rect};
 use ratatui::text::{Line, Span};
 use ratatui::widgets::Paragraph;
@@ -6,9 +7,12 @@ use tokio::sync::mpsc::UnboundedSender;
 
 use crate::api::ApiClient;
 use crate::app::action::Action;
+use crate::app::footer::Keys;
 use crate::ui::blocking::{render_blocking, Blocking, Recovery};
-use crate::ui::notify::Level;
-use crate::ui::{layout::bordered, theme, widgets};
+use crate::ui::theme::Palette;
+use cli_ui::Level;
+use cli_ui::Styles;
+use cli_ui::{bordered, Focus};
 
 #[derive(Default)]
 enum State {
@@ -43,6 +47,13 @@ impl Login {
         self.state = State::Expired;
     }
 
+    pub fn intercept_key(&mut self, key: KeyEvent) -> Option<Action> {
+        match key.code {
+            KeyCode::Enter | KeyCode::Char('l') => Some(Action::Login),
+            _ => None,
+        }
+    }
+
     pub async fn handle(
         &mut self,
         _action: Action,
@@ -52,7 +63,7 @@ impl Login {
         None
     }
 
-    pub fn render(&mut self, frame: &mut Frame, area: Rect) {
+    pub fn render(&mut self, frame: &mut Frame, area: Rect, palette: &Palette) {
         match &self.state {
             State::ServerError(reason) => {
                 render_blocking(
@@ -68,6 +79,7 @@ impl Login {
                         recovery: Recovery::Retry,
                         footnote: None,
                     },
+                    palette,
                 );
                 return;
             }
@@ -82,6 +94,7 @@ impl Login {
                         recovery: Recovery::ReAuth,
                         footnote: None,
                     },
+                    palette,
                 );
                 return;
             }
@@ -108,11 +121,11 @@ impl Login {
         let body = if matches!(self.state, State::Pending) {
             vec![
                 Line::from(""),
-                Line::from(Span::styled("Waiting for the browser…", theme::focused()))
+                Line::from(Span::styled("Waiting for the browser…", palette.emphasis()))
                     .alignment(Alignment::Center),
                 Line::from(Span::styled(
                     "Complete the login in your browser, then return here.",
-                    theme::muted(),
+                    palette.muted(),
                 ))
                 .alignment(Alignment::Center),
             ]
@@ -123,7 +136,7 @@ impl Login {
                 Line::from("").alignment(Alignment::Center),
                 Line::from(vec![
                     Span::raw("Press "),
-                    Span::styled("Enter", theme::focused()),
+                    Span::styled("Enter", palette.emphasis()),
                     Span::raw(" to log in."),
                 ])
                 .alignment(Alignment::Center),
@@ -133,18 +146,34 @@ impl Login {
         frame.render_widget(
             Paragraph::new(body)
                 .alignment(Alignment::Center)
-                .block(bordered("Sign in")),
+                .block(bordered("Sign in", Focus::Idle, palette)),
             cols[1],
         );
     }
 
-    pub fn hints(&self) -> Line<'static> {
-        match self.state {
-            State::Pending => widgets::footer_hints(&[("q", "quit")]),
-            State::ServerError(_) => widgets::footer_hints(&[("⏎", "retry"), ("q", "quit")]),
-            State::Expired => widgets::footer_hints(&[("⏎", "sign in"), ("q", "quit")]),
-            State::Idle => widgets::footer_hints(&[("⏎", "log in"), ("q", "quit")]),
-        }
+    /// Every state in which a field, a picker or a prompt owns the keyboard.
+    #[cfg(test)]
+    pub(crate) fn owned_states() -> Vec<Self> {
+        [
+            State::Idle,
+            State::Pending,
+            State::ServerError("down".into()),
+            State::Expired,
+        ]
+        .into_iter()
+        .map(|state| Login { state })
+        .collect()
+    }
+
+    pub fn keys(&self) -> Keys {
+        let keys = Keys::owned();
+        let keys = match self.state {
+            State::Pending => keys,
+            State::ServerError(_) => keys.act("enter", "retry"),
+            State::Expired => keys.act("enter", "sign in"),
+            State::Idle => keys.act("enter", "log in"),
+        };
+        keys.quits()
     }
 }
 
@@ -155,8 +184,9 @@ mod tests {
     use ratatui::Terminal;
 
     fn render(l: &mut Login) -> String {
+        let palette = &crate::ui::theme::tests::coloured();
         let mut t = Terminal::new(TestBackend::new(80, 20)).unwrap();
-        t.draw(|f| l.render(f, f.area())).unwrap();
+        t.draw(|f| l.render(f, f.area(), palette)).unwrap();
         t.backend()
             .buffer()
             .content()

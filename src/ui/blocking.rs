@@ -6,7 +6,9 @@ use ratatui::text::{Line, Span};
 use ratatui::widgets::Paragraph;
 use ratatui::Frame;
 
-use crate::ui::{layout::bordered, theme};
+use crate::ui::theme::Palette;
+use cli_ui::{bordered, Focus};
+use cli_ui::{Styles, Theme};
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Recovery {
@@ -36,7 +38,7 @@ pub struct Blocking {
     pub footnote: Option<String>,
 }
 
-pub fn render_blocking(frame: &mut Frame, area: Rect, b: &Blocking) {
+pub fn render_blocking(frame: &mut Frame, area: Rect, b: &Blocking, palette: &Palette) {
     let rows = Layout::default()
         .direction(Direction::Vertical)
         .constraints([
@@ -55,8 +57,8 @@ pub fn render_blocking(frame: &mut Frame, area: Rect, b: &Blocking) {
         .split(rows[1]);
 
     let danger_bar = Style::default()
-        .fg(theme::INK_ON_FILL)
-        .bg(theme::DANGER)
+        .fg(palette.text_inverse())
+        .bg(palette.error())
         .add_modifier(Modifier::BOLD);
 
     let mut lines: Vec<Line> = vec![
@@ -66,15 +68,16 @@ pub fn render_blocking(frame: &mut Frame, area: Rect, b: &Blocking) {
         Line::from(""),
     ];
     for d in &b.detail {
-        lines
-            .push(Line::from(Span::styled(d.clone(), theme::muted())).alignment(Alignment::Center));
+        lines.push(
+            Line::from(Span::styled(d.clone(), palette.muted())).alignment(Alignment::Center),
+        );
     }
     lines.push(Line::from(""));
-    lines.push(recovery_line(b.recovery));
+    lines.push(recovery_line(b.recovery, palette));
     if let Some(f) = &b.footnote {
         lines.push(Line::from(""));
         lines.push(
-            Line::from(Span::styled(f.clone(), Style::default().fg(theme::BORDER)))
+            Line::from(Span::styled(f.clone(), Style::default().fg(palette.rule())))
                 .alignment(Alignment::Center),
         );
     }
@@ -82,13 +85,13 @@ pub fn render_blocking(frame: &mut Frame, area: Rect, b: &Blocking) {
     frame.render_widget(
         Paragraph::new(lines)
             .alignment(Alignment::Center)
-            .block(bordered(b.title.clone())),
+            .block(bordered(b.title.clone(), Focus::Idle, palette)),
         cols[1],
     );
 }
 
-fn recovery_line(recovery: Recovery) -> Line<'static> {
-    let key = theme::focused();
+fn recovery_line(recovery: Recovery, palette: &Palette) -> Line<'static> {
+    let key = palette.emphasis();
     let mut spans = vec![Span::raw("Press ")];
     if let Some(label) = recovery.enter_label() {
         spans.push(Span::styled("Enter", key));
@@ -106,8 +109,10 @@ mod tests {
     use ratatui::Terminal;
 
     fn draw(b: &Blocking) -> String {
+        let palette = &crate::ui::theme::tests::coloured();
         let mut t = Terminal::new(TestBackend::new(80, 20)).unwrap();
-        t.draw(|f| render_blocking(f, f.area(), b)).unwrap();
+        t.draw(|f| render_blocking(f, f.area(), b, palette))
+            .unwrap();
         t.backend()
             .buffer()
             .content()

@@ -15,12 +15,15 @@ use crate::api::{
     derive_title_content, Anchor, AnchorData, ApiClient, ApiError, Book, Note, NoteInput,
 };
 use crate::app::action::Action;
+use crate::app::footer::Keys;
 use crate::app::screens::{open_queued, QueuePaths};
 use crate::messages;
 use crate::queue::WriteOutcome;
-use crate::ui::notify::Level;
 use crate::ui::picker::{Picker, PickerItem};
-use crate::ui::{layout::bordered, theme, widgets};
+use crate::ui::theme::Palette;
+use cli_ui::Level;
+use cli_ui::{bordered, Focus};
+use cli_ui::{Styles, Theme};
 
 #[derive(Clone, Copy, PartialEq, Eq)]
 enum Field {
@@ -480,7 +483,7 @@ impl QuickCapture {
         }
     }
 
-    pub fn render(&mut self, frame: &mut Frame, area: Rect) {
+    pub fn render(&mut self, frame: &mut Frame, area: Rect, palette: &Palette) {
         let modal = centered(area, 74, 18);
         frame.render_widget(Clear, modal);
         let title = if self.editing.is_some() {
@@ -488,16 +491,16 @@ impl QuickCapture {
         } else {
             "Quick capture"
         };
-        let block = bordered(title);
+        let block = bordered(title, Focus::Idle, palette);
         let inner = block.inner(modal);
         frame.render_widget(block, modal);
 
         if self.picking {
-            self.render_picker(frame, inner);
+            self.render_picker(frame, inner, palette);
             return;
         }
         if let Some(picker) = &self.anchor_picker {
-            picker.render(frame, inner);
+            picker.render(frame, inner, palette);
             return;
         }
 
@@ -532,21 +535,22 @@ impl QuickCapture {
                 "book",
                 book_value,
                 false,
+                palette,
             )),
             rows[1],
         );
         if let Some(reason) = &self.anchor_failure {
             let danger = Style::default()
-                .fg(theme::DANGER)
+                .fg(palette.error())
                 .add_modifier(Modifier::BOLD);
             frame.render_widget(
                 Paragraph::new(Line::from(vec![
-                    Span::styled("  chapter/§  ", theme::muted()),
+                    Span::styled("  chapter/§  ", palette.muted()),
                     Span::styled("✖ couldn't load chapters", danger),
-                    Span::styled("  ⏎ retry", theme::focused()),
+                    Span::styled("  ⏎ retry", palette.emphasis()),
                     // The reason trails so the headline and retry survive
                     // truncation.
-                    Span::styled(format!("  ·  {reason}"), theme::muted()),
+                    Span::styled(format!("  ·  {reason}"), palette.muted()),
                 ])),
                 rows[2],
             );
@@ -562,6 +566,7 @@ impl QuickCapture {
                     "chapter/§",
                     anchor_value,
                     false,
+                    palette,
                 )),
                 rows[2],
             );
@@ -572,6 +577,7 @@ impl QuickCapture {
                 "page",
                 self.page.value().to_string(),
                 true,
+                palette,
             )),
             rows[3],
         );
@@ -579,14 +585,14 @@ impl QuickCapture {
             frame.render_widget(
                 Paragraph::new(Line::from(Span::styled(
                     format!("  {preview}"),
-                    theme::muted(),
+                    palette.muted(),
                 ))),
                 rows[4],
             );
         }
     }
 
-    fn render_picker(&mut self, frame: &mut Frame, area: Rect) {
+    fn render_picker(&mut self, frame: &mut Frame, area: Rect, palette: &Palette) {
         let rows = Layout::default()
             .direction(Direction::Vertical)
             .constraints([Constraint::Length(2), Constraint::Min(0)])
@@ -595,7 +601,7 @@ impl QuickCapture {
             Paragraph::new(vec![
                 Line::from(vec![
                     Span::raw("anchor to  "),
-                    Span::styled(format!("{}_", self.book_query), theme::focused()),
+                    Span::styled(format!("{}_", self.book_query), palette.emphasis()),
                 ]),
                 Line::from(""),
             ]),
@@ -609,45 +615,47 @@ impl QuickCapture {
         if items.is_empty() {
             items.push(ListItem::new(Line::from(Span::styled(
                 "type to search your books…",
-                theme::muted(),
+                palette.muted(),
             ))));
         }
         let list = List::new(items)
-            .highlight_style(theme::selection())
+            .highlight_style(palette.selection())
             .highlight_symbol("▌ ");
         frame.render_stateful_widget(list, rows[1], &mut self.book_state);
     }
 
-    pub fn hints(&self) -> Line<'static> {
+    pub fn keys(&self) -> Keys {
         if self.picking {
-            return Line::from(Span::styled(
-                "type to search · ↑/↓ pick · ↵ select · Esc back",
-                theme::muted(),
-            ));
+            return Keys::owned()
+                .motion("up/down", "pick")
+                .act("enter", "select")
+                .always("esc", "back");
         }
         if self.anchor_picker.is_some() {
-            return Line::from(Span::styled(
-                "type to filter · ↑/↓ chapter/§ · ↵ pin · Esc back",
-                theme::muted(),
-            ));
+            return Keys::owned()
+                .motion("up/down", "chapter/§")
+                .act("enter", "pin")
+                .always("esc", "back");
         }
         if self.confirm_discard {
-            return Line::from(Span::styled(
-                "unsaved — Esc again to discard · Ctrl-S to save",
-                theme::focused(),
-            ));
+            return Keys::owned().act("^S", "save").always("esc", "discard");
         }
-        widgets::footer_hints(&[
-            ("^S", "save"),
-            ("^E", "$EDITOR"),
-            ("Tab", "field"),
-            ("↵", "book/newline"),
-            ("Esc", "close"),
-        ])
+        Keys::owned()
+            .act("^S", "save")
+            .act("^E", "$EDITOR")
+            .act("tab", "field")
+            .act("enter", "book/newline")
+            .always("esc", "close")
     }
 }
 
-fn field_line(focused: bool, label: &str, value: String, cursor: bool) -> Line<'static> {
+fn field_line(
+    focused: bool,
+    label: &str,
+    value: String,
+    cursor: bool,
+    palette: &Palette,
+) -> Line<'static> {
     let marker = if focused { "▌ " } else { "  " };
     let value = if focused && cursor {
         format!("{value}_")
@@ -655,8 +663,8 @@ fn field_line(focused: bool, label: &str, value: String, cursor: bool) -> Line<'
         value
     };
     Line::from(vec![
-        Span::styled(marker.to_string(), theme::focused()),
-        Span::styled(format!("{label}  "), theme::muted()),
+        Span::styled(marker.to_string(), palette.emphasis()),
+        Span::styled(format!("{label}  "), palette.muted()),
         Span::raw(value),
     ])
 }
@@ -833,10 +841,11 @@ mod tests {
     }
 
     fn render_capture(s: &mut QuickCapture) -> String {
+        let palette = &crate::ui::theme::tests::coloured();
         use ratatui::backend::TestBackend;
         use ratatui::Terminal;
         let mut t = Terminal::new(TestBackend::new(90, 24)).unwrap();
-        t.draw(|f| s.render(f, f.area())).unwrap();
+        t.draw(|f| s.render(f, f.area(), palette)).unwrap();
         t.backend()
             .buffer()
             .content()

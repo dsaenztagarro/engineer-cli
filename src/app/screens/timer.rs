@@ -15,12 +15,16 @@ use crate::api::{
     TimerStopped,
 };
 use crate::app::action::Action;
+use crate::app::footer::Keys;
 use crate::messages;
 use crate::queue::{
     Intent, IntentKind, IntentState, QueueStore, Resolution, Resolved, WriteOutcome,
 };
-use crate::ui::notify::Level;
-use crate::ui::{layout::bordered, theme, widgets};
+use crate::ui::theme::Palette;
+use crate::ui::widgets;
+use cli_ui::Level;
+use cli_ui::{bordered, Focus};
+use cli_ui::{Styles, Theme};
 
 use super::{notify_seam_error, open_queued, QueuePaths};
 
@@ -841,27 +845,27 @@ impl Timer {
         (just_start && sel == next).then_some(StartTarget::JustStart)
     }
 
-    fn elapsed_line(&self) -> Line<'static> {
+    fn elapsed_line(&self, palette: &Palette) -> Line<'static> {
         let Some(snap) = self.snapshot.as_ref() else {
             return Line::from("");
         };
         let secs = live_elapsed(snap, self.base);
         let (glyph, color, word) = if snap.paused {
-            ("‖", theme::WARN, "paused")
+            ("‖", palette.notice_warning(), "paused")
         } else {
-            ("●", theme::ACCENT, "running")
+            ("●", palette.accent(), "running")
         };
         Line::from(vec![
             Span::styled(
                 format!("{glyph} {}", widgets::fmt_elapsed(secs)),
                 Style::default().fg(color).add_modifier(Modifier::BOLD),
             ),
-            Span::styled(format!("   {word}"), theme::muted()),
+            Span::styled(format!("   {word}"), palette.muted()),
         ])
     }
 
-    fn render_watch_face(&self, frame: &mut Frame, area: Rect) {
-        let block = bordered("Timer");
+    fn render_watch_face(&self, frame: &mut Frame, area: Rect, palette: &Palette) {
+        let block = bordered("Timer", Focus::Idle, palette);
         let inner = block.inner(area);
         frame.render_widget(block, area);
 
@@ -893,7 +897,7 @@ impl Timer {
             lines.push(Line::from(Span::styled(
                 "◔  QUEUED — will sync when you reconnect",
                 Style::default()
-                    .fg(theme::WARN)
+                    .fg(palette.notice_warning())
                     .add_modifier(Modifier::BOLD),
             )));
         }
@@ -901,21 +905,21 @@ impl Timer {
             Line::from(Span::styled(
                 "◐  IDLE — RECLAIM PENDING",
                 Style::default()
-                    .fg(theme::WARN)
+                    .fg(palette.notice_warning())
                     .add_modifier(Modifier::BOLD),
             ))
         } else if paused {
             Line::from(Span::styled(
                 "‖  PAUSED — NOT COUNTING",
                 Style::default()
-                    .fg(theme::WARN)
+                    .fg(palette.notice_warning())
                     .add_modifier(Modifier::BOLD),
             ))
         } else if offer == Some(Offer::BackToWork) {
             Line::from(Span::styled(
                 "○  BREAK'S OVER",
                 Style::default()
-                    .fg(theme::ACCENT)
+                    .fg(palette.accent())
                     .add_modifier(Modifier::BOLD),
             ))
         } else if matches!(offer, Some(Offer::Break { .. })) {
@@ -925,35 +929,35 @@ impl Timer {
                     snap.intervals_completed.unwrap_or(0) + 1
                 ),
                 Style::default()
-                    .fg(theme::ACCENT)
+                    .fg(palette.accent())
                     .add_modifier(Modifier::BOLD),
             ))
         } else if on_break {
             Line::from(Span::styled(
                 "○  BREAK — NOT COUNTING",
                 Style::default()
-                    .fg(theme::MUTED)
+                    .fg(palette.text_secondary())
                     .add_modifier(Modifier::BOLD),
             ))
         } else if snap.over {
             Line::from(Span::styled(
                 "●  PAST THE PLAN — STILL COUNTING",
                 Style::default()
-                    .fg(theme::WARN)
+                    .fg(palette.notice_warning())
                     .add_modifier(Modifier::BOLD),
             ))
         } else if focus {
             Line::from(Span::styled(
                 format!("◆  WORK · INTERVAL {interval_now}"),
                 Style::default()
-                    .fg(theme::ACCENT)
+                    .fg(palette.accent())
                     .add_modifier(Modifier::BOLD),
             ))
         } else {
             Line::from(Span::styled(
                 "●  TRACKING",
                 Style::default()
-                    .fg(theme::ACCENT)
+                    .fg(palette.accent())
                     .add_modifier(Modifier::BOLD),
             ))
         });
@@ -961,15 +965,15 @@ impl Timer {
 
         let digit_style = if paused || on_break {
             Style::default()
-                .fg(theme::MUTED)
+                .fg(palette.text_secondary())
                 .add_modifier(Modifier::BOLD)
         } else if snap.over {
             Style::default()
-                .fg(theme::WARN)
+                .fg(palette.notice_warning())
                 .add_modifier(Modifier::BOLD)
         } else {
             Style::default()
-                .fg(theme::ACCENT)
+                .fg(palette.accent())
                 .add_modifier(Modifier::BOLD)
         };
         lines.extend(big_time_lines(&widgets::fmt_elapsed(secs), digit_style));
@@ -978,11 +982,11 @@ impl Timer {
         if paused {
             lines.push(Line::from(Span::styled(
                 "frozen · the paused gap is excluded from the total",
-                theme::muted(),
+                palette.muted(),
             )));
             lines.push(Line::from(Span::styled(
                 "a paused timer never goes idle",
-                theme::muted(),
+                palette.muted(),
             )));
         } else if let Some(Offer::Break { long }) = offer {
             let (mins, kind) = self
@@ -998,21 +1002,21 @@ impl Timer {
                 .unwrap_or((0, "break"));
             lines.push(Line::from(Span::styled(
                 format!("b start {mins}m {kind} · n skip — arm interval {interval_now}"),
-                theme::muted(),
+                palette.muted(),
             )));
             lines.push(Line::from(Span::styled(
                 "nothing fires on its own — the clock waits for you",
-                theme::muted(),
+                palette.muted(),
             )));
         } else if offer == Some(Offer::BackToWork) {
             lines.push(Line::from(Span::styled(
                 format!("b back to work — interval {interval_now} arms only when you say so"),
-                theme::muted(),
+                palette.muted(),
             )));
         } else if on_break {
             lines.push(Line::from(Span::styled(
                 "a break is never a segment — a rhythm, not logged data",
-                theme::muted(),
+                palette.muted(),
             )));
         } else if snap.over {
             let planned = snap.planned_minutes.unwrap_or(0);
@@ -1023,17 +1027,17 @@ impl Timer {
                     fmt_minutes(planned),
                     fmt_minutes(logged)
                 ),
-                theme::muted(),
+                palette.muted(),
             )));
             lines.push(Line::from(Span::styled(
                 "s wrap up & save · SPC pause — it never stops anything for you",
-                theme::muted(),
+                palette.muted(),
             )));
         } else if let Some(since) = snap.started_at.map(|ts| {
             let local = ts.to_zoned(jiff::tz::TimeZone::system());
             format!("since {}", local.strftime("%H:%M"))
         }) {
-            lines.push(Line::from(Span::styled(since, theme::muted())));
+            lines.push(Line::from(Span::styled(since, palette.muted())));
         }
         lines.push(Line::from(""));
 
@@ -1047,12 +1051,12 @@ impl Timer {
             lines.push(Line::from(Span::styled(
                 "untitled",
                 Style::default()
-                    .fg(theme::MUTED)
+                    .fg(palette.text_secondary())
                     .add_modifier(Modifier::ITALIC),
             )));
             lines.push(Line::from(Span::styled(
                 "bind when you stop — / bind now · d discard",
-                theme::muted(),
+                palette.muted(),
             )));
         }
 
@@ -1066,14 +1070,14 @@ impl Timer {
         );
 
         if let Some(rail) = rail_area {
-            self.render_rail(frame, rail);
+            self.render_rail(frame, rail, palette);
         }
     }
 
-    fn render_rail(&self, frame: &mut Frame, area: Rect) {
+    fn render_rail(&self, frame: &mut Frame, area: Rect, palette: &Palette) {
         let block = ratatui::widgets::Block::default()
             .borders(ratatui::widgets::Borders::LEFT)
-            .border_style(Style::default().fg(theme::BORDER));
+            .border_style(Style::default().fg(palette.rule()));
         let inner = block.inner(area);
         frame.render_widget(block, area);
 
@@ -1087,13 +1091,16 @@ impl Timer {
         {
             let done = snap.intervals_completed.unwrap_or(0) as usize;
             let on_break = snap.phase.as_deref() == Some("break");
-            lines.push(Line::from(Span::styled("POMODORO", theme::muted())));
+            lines.push(Line::from(Span::styled("POMODORO", palette.muted())));
             lines.push(Line::from(vec![
-                Span::styled("● ".repeat(done), Style::default().fg(theme::SUCCESS)),
+                Span::styled(
+                    "● ".repeat(done),
+                    Style::default().fg(palette.notice_success()),
+                ),
                 if on_break {
-                    Span::styled("○", Style::default().fg(theme::MUTED))
+                    Span::styled("○", Style::default().fg(palette.text_secondary()))
                 } else {
-                    Span::styled("●", Style::default().fg(theme::ACCENT))
+                    Span::styled("●", Style::default().fg(palette.accent()))
                 },
             ]));
             lines.push(Line::from(Span::styled(
@@ -1101,7 +1108,7 @@ impl Timer {
                     "{done} done · {} · break excluded",
                     if on_break { "on break" } else { "1 now" }
                 ),
-                theme::muted(),
+                palette.muted(),
             )));
             lines.push(Line::from(""));
         }
@@ -1125,31 +1132,31 @@ impl Timer {
                 };
                 let style = if day.date == today {
                     Style::default()
-                        .fg(theme::ACCENT)
+                        .fg(palette.accent())
                         .add_modifier(Modifier::BOLD)
                 } else {
-                    Style::default().fg(theme::SUCCESS)
+                    Style::default().fg(palette.notice_success())
                 };
                 spans.push(Span::styled(BARS[idx].to_string(), style));
             }
-            lines.push(Line::from(Span::styled("THIS WEEK", theme::muted())));
+            lines.push(Line::from(Span::styled("THIS WEEK", palette.muted())));
             lines.push(Line::from(spans));
-            lines.push(Line::from(Span::styled("mon → sun", theme::muted())));
+            lines.push(Line::from(Span::styled("mon → sun", palette.muted())));
             lines.push(Line::from(""));
         }
 
-        lines.push(Line::from(Span::styled("TODAY", theme::muted())));
+        lines.push(Line::from(Span::styled("TODAY", palette.muted())));
         match self.today_minutes {
             Some(minutes) => {
                 lines.push(Line::from(Span::styled(
                     fmt_minutes(minutes),
                     Style::default()
-                        .fg(theme::SUCCESS)
+                        .fg(palette.notice_success())
                         .add_modifier(Modifier::BOLD),
                 )));
-                lines.push(Line::from(Span::styled("logged today", theme::muted())));
+                lines.push(Line::from(Span::styled("logged today", palette.muted())));
             }
-            None => lines.push(Line::from(Span::styled("…", theme::muted()))),
+            None => lines.push(Line::from(Span::styled("…", palette.muted()))),
         }
 
         let pad = inner.height.saturating_sub(lines.len() as u16) / 2;
@@ -1161,22 +1168,25 @@ impl Timer {
         );
     }
 
-    pub fn render(&mut self, frame: &mut Frame, area: Rect) {
+    pub fn render(&mut self, frame: &mut Frame, area: Rect, palette: &Palette) {
         if matches!(self.panel, Some(Panel::Reconcile { .. })) {
-            self.render_reconcile_panel(frame, area);
+            self.render_reconcile_panel(frame, area, palette);
             return;
         }
         if matches!(self.panel, Some(Panel::Start { .. })) {
-            self.render_start_panel(frame, area);
+            self.render_start_panel(frame, area, palette);
             return;
         }
         if matches!(self.panel, Some(Panel::Reclaim { .. })) {
-            self.render_reclaim_panel(frame, area);
+            self.render_reclaim_panel(frame, area, palette);
             return;
         }
         match &self.stage {
             Stage::Loading => {
-                frame.render_widget(Paragraph::new("loading…").block(bordered("Timer")), area);
+                frame.render_widget(
+                    Paragraph::new("loading…").block(bordered("Timer", Focus::Idle, palette)),
+                    area,
+                );
             }
             Stage::Absent => {
                 let lines = vec![
@@ -1185,11 +1195,14 @@ impl Timer {
                     Line::from(""),
                     Line::from(vec![
                         Span::raw("Press "),
-                        Span::styled("s", theme::focused()),
+                        Span::styled("s", palette.emphasis()),
                         Span::raw(" to start — pick an activity, or just start and name it later."),
                     ]),
                 ];
-                frame.render_widget(Paragraph::new(lines).block(bordered("Timer")), area);
+                frame.render_widget(
+                    Paragraph::new(lines).block(bordered("Timer", Focus::Idle, palette)),
+                    area,
+                );
             }
             Stage::Stopped { result, label } => {
                 let activity = label
@@ -1200,37 +1213,40 @@ impl Timer {
                     Line::from(Span::styled(
                         "◔ segment queued",
                         Style::default()
-                            .fg(theme::WARN)
+                            .fg(palette.notice_warning())
                             .add_modifier(Modifier::BOLD),
                     ))
                 } else {
                     Line::from(Span::styled(
                         "✓ segment written",
                         Style::default()
-                            .fg(theme::SUCCESS)
+                            .fg(palette.notice_success())
                             .add_modifier(Modifier::BOLD),
                     ))
                 };
                 let detail = if queued {
-                    Line::from(Span::styled("will sync when you reconnect", theme::muted()))
+                    Line::from(Span::styled(
+                        "will sync when you reconnect",
+                        palette.muted(),
+                    ))
                 } else {
                     Line::from(Span::styled(
                         format!("segment #{}", result.segment_id),
-                        theme::muted(),
+                        palette.muted(),
                     ))
                 };
                 let footer = if queued {
                     Line::from(vec![
                         Span::raw("Press "),
-                        Span::styled("↵", theme::focused()),
+                        Span::styled("↵", palette.emphasis()),
                         Span::raw(" to dismiss — it syncs on its own."),
                     ])
                 } else {
                     Line::from(vec![
                         Span::raw("Press "),
-                        Span::styled("↵", theme::focused()),
+                        Span::styled("↵", palette.emphasis()),
                         Span::raw(" to dismiss, or "),
-                        Span::styled("u", theme::focused()),
+                        Span::styled("u", palette.emphasis()),
                         Span::raw(" to undo — deletes this segment."),
                     ])
                 };
@@ -1243,7 +1259,7 @@ impl Timer {
                             format!("{} min", result.minutes),
                             Style::default().add_modifier(Modifier::BOLD),
                         ),
-                        Span::styled("  →  ", theme::muted()),
+                        Span::styled("  →  ", palette.muted()),
                         Span::raw(activity),
                     ]),
                     detail,
@@ -1255,17 +1271,20 @@ impl Timer {
                 } else {
                     "Timer · stopped"
                 };
-                frame.render_widget(Paragraph::new(lines).block(bordered(title)), area);
+                frame.render_widget(
+                    Paragraph::new(lines).block(bordered(title, Focus::Idle, palette)),
+                    area,
+                );
             }
             Stage::Live if matches!(self.panel, Some(Panel::Bind { .. })) => {
-                self.render_bind_panel(frame, area)
+                self.render_bind_panel(frame, area, palette)
             }
-            Stage::Live => self.render_watch_face(frame, area),
+            Stage::Live => self.render_watch_face(frame, area, palette),
         }
     }
 
-    fn render_start_panel(&mut self, frame: &mut Frame, area: Rect) {
-        let block = bordered("Start a timer");
+    fn render_start_panel(&mut self, frame: &mut Frame, area: Rect, palette: &Palette) {
+        let block = bordered("Start a timer", Focus::Idle, palette);
         let inner = block.inner(area);
         frame.render_widget(block, area);
 
@@ -1289,23 +1308,23 @@ impl Timer {
                 Line::from(Span::styled(
                     "⚠ One timer at a time",
                     Style::default()
-                        .fg(theme::WARN)
+                        .fg(palette.notice_warning())
                         .add_modifier(Modifier::BOLD),
                 )),
                 Line::from(""),
                 Line::from(vec![
-                    Span::styled("already tracking  ", theme::muted()),
+                    Span::styled("already tracking  ", palette.muted()),
                     Span::styled(current, Style::default().add_modifier(Modifier::BOLD)),
-                    Span::styled(format!("  · {elapsed}"), theme::muted()),
+                    Span::styled(format!("  · {elapsed}"), palette.muted()),
                 ]),
                 Line::from(vec![
-                    Span::styled("you picked       ", theme::muted()),
+                    Span::styled("you picked       ", palette.muted()),
                     Span::styled(picked.title, Style::default().add_modifier(Modifier::BOLD)),
                 ]),
                 Line::from(""),
                 Line::from(Span::styled(
                     "⏎ stops & saves the current timer, then starts the new one",
-                    theme::muted(),
+                    palette.muted(),
                 )),
             ];
             frame.render_widget(Paragraph::new(lines), inner);
@@ -1318,17 +1337,17 @@ impl Timer {
             .split(inner);
 
         let (sw_style, focus_style) = match mode {
-            PickerMode::Stopwatch => (theme::selection(), theme::muted()),
-            PickerMode::Focus => (theme::muted(), theme::selection()),
+            PickerMode::Stopwatch => (palette.selection(), palette.muted()),
+            PickerMode::Focus => (palette.muted(), palette.selection()),
         };
         let running = self.snapshot.as_ref().is_some_and(|s| s.running);
         let context = if running {
             Line::from(Span::styled(
                 "a timer is running — picking a row offers stop & switch",
-                Style::default().fg(theme::WARN),
+                Style::default().fg(palette.notice_warning()),
             ))
         } else {
-            Line::from(Span::styled("nothing running", theme::muted()))
+            Line::from(Span::styled("nothing running", palette.muted()))
         };
         let focus_note = self
             .settings
@@ -1345,13 +1364,13 @@ impl Timer {
                 Span::styled(" ● Stopwatch ", sw_style),
                 Span::raw("  "),
                 Span::styled(" ○ Focus ", focus_style),
-                Span::styled(format!("   Tab switches mode{focus_note}"), theme::muted()),
+                Span::styled(format!("   Tab switches mode{focus_note}"), palette.muted()),
             ]),
             context,
             Line::from(""),
             Line::from(vec![
                 Span::raw("bind to  "),
-                Span::styled(format!("{}_", self.query), theme::focused()),
+                Span::styled(format!("{}_", self.query), palette.emphasis()),
             ]),
         ];
         frame.render_widget(Paragraph::new(header), rows[0]);
@@ -1368,29 +1387,29 @@ impl Timer {
                     "＋ new activity: \"{}\" — create & start",
                     self.query.trim()
                 ),
-                Style::default().fg(theme::ACCENT),
+                Style::default().fg(palette.accent()),
             ))));
         }
         if just_start {
             items.push(ListItem::new(Line::from(Span::styled(
                 "▶ just start — no activity · untitled, bind when you stop",
-                Style::default().fg(theme::SUCCESS),
+                Style::default().fg(palette.notice_success()),
             ))));
         }
         if items.is_empty() {
             items.push(ListItem::new(Line::from(Span::styled(
                 "type to search your activities…",
-                theme::muted(),
+                palette.muted(),
             ))));
         }
         let list = List::new(items)
-            .highlight_style(theme::selection())
+            .highlight_style(palette.selection())
             .highlight_symbol("▌ ");
         frame.render_stateful_widget(list, rows[1], &mut self.cand_state);
     }
 
-    fn render_reclaim_panel(&mut self, frame: &mut Frame, area: Rect) {
-        let block = bordered("Welcome back — the clock went quiet");
+    fn render_reclaim_panel(&mut self, frame: &mut Frame, area: Rect, palette: &Palette) {
+        let block = bordered("Welcome back — the clock went quiet", Focus::Idle, palette);
         let inner = block.inner(area);
         frame.render_widget(block, area);
 
@@ -1420,34 +1439,34 @@ impl Timer {
         let fmt = widgets::fmt_elapsed;
         let mut lines = vec![
             Line::from(vec![
-                Span::styled("running ", theme::muted()),
+                Span::styled("running ", palette.muted()),
                 Span::styled(fmt(elapsed), Style::default().add_modifier(Modifier::BOLD)),
                 Span::styled(
                     format!(" · last input {last_input} · idle "),
-                    theme::muted(),
+                    palette.muted(),
                 ),
                 Span::styled(
                     fmt(idle_secs),
                     Style::default()
-                        .fg(theme::WARN)
+                        .fg(palette.notice_warning())
                         .add_modifier(Modifier::BOLD),
                 ),
-                Span::styled(" → worked ", theme::muted()),
+                Span::styled(" → worked ", palette.muted()),
                 Span::styled(
                     fmt(worked),
                     Style::default()
-                        .fg(theme::SUCCESS)
+                        .fg(palette.notice_success())
                         .add_modifier(Modifier::BOLD),
                 ),
             ]),
             Line::from(Span::styled(
                 snap.label.clone().unwrap_or_else(|| "untitled".into()),
-                theme::muted(),
+                palette.muted(),
             )),
             Line::from(""),
             Line::from(Span::styled(
                 "What was the idle tail worth?  (each row = one server verb)",
-                theme::muted(),
+                palette.muted(),
             )),
         ];
 
@@ -1475,9 +1494,9 @@ impl Timer {
         ];
         for (i, (label, caption, danger)) in rows.iter().enumerate() {
             let style = if i == selected {
-                theme::selection()
+                palette.selection()
             } else if *danger {
-                Style::default().fg(theme::DANGER)
+                Style::default().fg(palette.error())
             } else {
                 Style::default()
             };
@@ -1486,7 +1505,11 @@ impl Timer {
                 Span::styled(label.clone(), style.add_modifier(Modifier::BOLD)),
                 Span::styled(
                     format!("   {caption}"),
-                    if i == selected { style } else { theme::muted() },
+                    if i == selected {
+                        style
+                    } else {
+                        palette.muted()
+                    },
                 ),
             ]));
         }
@@ -1494,16 +1517,16 @@ impl Timer {
         lines.push(Line::from(""));
         lines.push(Line::from(Span::styled(
             "Nothing is written until you choose; Esc defers. Idle time is never logged as a segment.",
-            theme::muted(),
+            palette.muted(),
         )));
         lines.push(Line::from(Span::styled(
             "Attribution follows the start and the 4 AM boundary — reclaim runs before attribution.",
-            theme::muted(),
+            palette.muted(),
         )));
         frame.render_widget(Paragraph::new(lines), inner);
     }
 
-    fn render_reconcile_panel(&mut self, frame: &mut Frame, area: Rect) {
+    fn render_reconcile_panel(&mut self, frame: &mut Frame, area: Rect, palette: &Palette) {
         let Some(Panel::Reconcile {
             intent,
             selected,
@@ -1524,22 +1547,14 @@ impl Timer {
             return;
         };
         if rejected_write(intent) {
-            return render_rejected_write(
-                frame,
-                area,
-                intent,
-                *status,
-                title,
-                detail,
-                *confirm_drop,
-            );
+            return render_rejected_write(frame, area, intent, *confirm_drop, palette);
         }
         let is_stop = matches!(intent.kind, IntentKind::TimerStop { .. });
         let already_running = code.as_deref() == Some(crate::api::codes::TIMER_ALREADY_RUNNING);
         let gone = code.as_deref() == Some(crate::api::codes::NO_LIVE_TIMER);
 
         let danger = Style::default()
-            .fg(theme::DANGER)
+            .fg(palette.error())
             .add_modifier(Modifier::BOLD);
         let heading = if gone {
             "The session is gone server-side"
@@ -1550,7 +1565,7 @@ impl Timer {
         };
         let block = ratatui::widgets::Block::default()
             .borders(ratatui::widgets::Borders::ALL)
-            .border_style(Style::default().fg(theme::DANGER))
+            .border_style(Style::default().fg(palette.error()))
             .title(Span::styled(format!(" {heading} "), danger));
         let inner = block.inner(area);
         frame.render_widget(block, area);
@@ -1575,7 +1590,7 @@ impl Timer {
 
         let side = |i: usize, text: String, caption: String| -> Line<'static> {
             let style = if i == *selected {
-                theme::selection()
+                palette.selection()
             } else {
                 Style::default()
             };
@@ -1587,7 +1602,7 @@ impl Timer {
                     if i == *selected {
                         style
                     } else {
-                        theme::muted()
+                        palette.muted()
                     },
                 ),
             ])
@@ -1648,7 +1663,7 @@ impl Timer {
         let mut lines = vec![
             Line::from(Span::styled(
                 "the server moved on while this was queued — pick a side; nothing is dropped for you",
-                theme::muted(),
+                palette.muted(),
             )),
             Line::from(""),
             side(
@@ -1671,7 +1686,7 @@ impl Timer {
                 .collect();
             lines.push(Line::from(Span::styled(
                 format!("the server offers: {}", mapped.join(" · ")),
-                theme::muted(),
+                palette.muted(),
             )));
         }
         lines.push(Line::from(Span::styled(
@@ -1682,7 +1697,7 @@ impl Timer {
             } else {
                 "keeping local stops & saves the server session and yours takes over; taking server parks your intents for review — never deletes them.".to_string()
             },
-            theme::muted(),
+            palette.muted(),
         )));
         frame.render_widget(
             Paragraph::new(lines).wrap(ratatui::widgets::Wrap { trim: true }),
@@ -1690,7 +1705,7 @@ impl Timer {
         );
     }
 
-    fn render_bind_panel(&mut self, frame: &mut Frame, area: Rect) {
+    fn render_bind_panel(&mut self, frame: &mut Frame, area: Rect, palette: &Palette) {
         let save_on_bind = matches!(
             self.panel,
             Some(Panel::Bind {
@@ -1698,11 +1713,15 @@ impl Timer {
                 ..
             })
         );
-        let block = bordered(if save_on_bind {
-            "Timer · name it to save it"
-        } else {
-            "Timer · bind"
-        });
+        let block = bordered(
+            if save_on_bind {
+                "Timer · name it to save it"
+            } else {
+                "Timer · bind"
+            },
+            Focus::Idle,
+            palette,
+        );
         let inner = block.inner(area);
         frame.render_widget(block, area);
 
@@ -1714,18 +1733,18 @@ impl Timer {
         let context = if save_on_bind {
             Line::from(Span::styled(
                 "clock frozen — an unbound timer can't be saved: bind it, or Esc to keep running",
-                Style::default().fg(theme::WARN),
+                Style::default().fg(palette.notice_warning()),
             ))
         } else {
             Line::from("")
         };
         let header = vec![
-            self.elapsed_line(),
+            self.elapsed_line(palette),
             context,
             Line::from(""),
             Line::from(vec![
                 Span::raw("bind to  "),
-                Span::styled(format!("{}_", self.query), theme::focused()),
+                Span::styled(format!("{}_", self.query), palette.emphasis()),
             ]),
         ];
         frame.render_widget(Paragraph::new(header), rows[0]);
@@ -1738,75 +1757,117 @@ impl Timer {
         if !self.query.trim().is_empty() {
             items.push(ListItem::new(Line::from(Span::styled(
                 format!("+ new activity: \"{}\"", self.query.trim()),
-                Style::default().fg(theme::ACCENT),
+                Style::default().fg(palette.accent()),
             ))));
         }
         if items.is_empty() {
             items.push(ListItem::new(Line::from(Span::styled(
                 "type to search your activities…",
-                theme::muted(),
+                palette.muted(),
             ))));
         }
 
         let list = List::new(items)
-            .highlight_style(theme::selection())
+            .highlight_style(palette.selection())
             .highlight_symbol("▌ ");
         frame.render_stateful_widget(list, rows[1], &mut self.cand_state);
     }
 
-    pub fn hints(&self) -> Line<'static> {
+    /// Every state in which a field, a picker or a prompt owns the keyboard.
+    #[cfg(test)]
+    pub(crate) fn owned_states() -> Vec<Self> {
+        [
+            Panel::Bind {
+                save_on_bind: false,
+                froze: false,
+            },
+            Panel::Bind {
+                save_on_bind: true,
+                froze: false,
+            },
+            Panel::Start {
+                mode: PickerMode::Stopwatch,
+                confirm: None,
+            },
+            Panel::Start {
+                mode: PickerMode::Stopwatch,
+                confirm: Some(TimerCandidate {
+                    id: 1,
+                    title: "Read".into(),
+                }),
+            },
+            Panel::Reclaim { selected: 0 },
+            Panel::Reconcile {
+                intent: Box::new(tests::diverged_start()),
+                selected: 0,
+                confirm_drop: false,
+            },
+            Panel::Reconcile {
+                intent: Box::new(tests::rejected_segment()),
+                selected: 0,
+                confirm_drop: false,
+            },
+        ]
+        .into_iter()
+        .map(|panel| Timer {
+            stage: Stage::Live,
+            panel: Some(panel),
+            ..Self::default()
+        })
+        .collect()
+    }
+
+    pub fn keys(&self) -> Keys {
         match self.panel.as_ref() {
             Some(Panel::Start { confirm, .. }) if confirm.is_some() => {
-                return widgets::footer_hints(&[("⏎", "stop & switch"), ("Esc", "keep running")]);
+                return Keys::owned()
+                    .act("enter", "stop & switch")
+                    .always("esc", "keep running");
             }
             Some(Panel::Start { .. }) => {
-                return Line::from(Span::styled(
-                    "type to search · Tab mode · ↑/↓ pick · ⏎ start · Esc cancel",
-                    theme::muted(),
-                ));
+                return Keys::owned()
+                    .motion("up/down", "pick")
+                    .act("enter", "start")
+                    .act("tab", "mode")
+                    .always("esc", "cancel");
             }
             Some(Panel::Reclaim { .. }) => {
-                return widgets::footer_hints(&[
-                    ("j/k", "choose"),
-                    ("⏎", "apply"),
-                    ("Esc", "decide later"),
-                ]);
+                return Keys::owned()
+                    .motion("j/k", "choose")
+                    .act("enter", "apply")
+                    .always("esc", "decide later")
+                    .quits();
             }
             Some(Panel::Reconcile { intent, .. }) => {
                 if rejected_write(intent) {
-                    return widgets::footer_hints(&[
-                        ("e", "edit times ($EDITOR)"),
-                        ("x", "drop it"),
-                        ("s", "skip & keep queued"),
-                        ("Esc", "decide later"),
-                    ]);
+                    return Keys::owned()
+                        .act("e", "edit times ($EDITOR)")
+                        .act("x", "drop it")
+                        .act("s", "skip & keep queued")
+                        .always("esc", "decide later")
+                        .quits();
                 }
-                return if matches!(intent.kind, IntentKind::TimerStop { .. }) {
-                    widgets::footer_hints(&[
-                        ("j/k", "choose"),
-                        ("⏎", "keep this side"),
-                        ("Esc", "decide later"),
-                    ])
-                } else {
-                    widgets::footer_hints(&[
-                        ("j/k", "choose"),
-                        ("⏎", "keep this side"),
-                        ("b", "keep both, review"),
-                        ("Esc", "decide later"),
-                    ])
+                let keys = Keys::owned()
+                    .motion("j/k", "choose")
+                    .act("enter", "keep this side");
+                let keys = match intent.kind {
+                    IntentKind::TimerStop { .. } => keys,
+                    _ => keys.act("b", "keep both, review"),
                 };
+                return keys.always("esc", "decide later").quits();
             }
             _ => {}
         }
         match &self.stage {
-            Stage::Loading => widgets::footer_hints(&[("h", "home")]),
-            Stage::Absent => widgets::footer_hints(&[("s", "start"), ("h", "home")]),
+            Stage::Loading => Keys::new().act("h", "home"),
+            Stage::Absent => Keys::new().act("s", "start").act("h", "home"),
             Stage::Stopped { result, .. } if result.segment_id < 0 => {
-                widgets::footer_hints(&[("↵", "dismiss"), ("h", "home")])
+                Keys::new().act("enter", "dismiss").act("h", "home")
             }
-            Stage::Stopped { .. } => {
-                widgets::footer_hints(&[("u", "undo"), ("↵", "dismiss"), ("h", "home")])
-            }
+            Stage::Stopped { .. } => Keys::new()
+                .act("u", "undo")
+                .act("enter", "dismiss")
+                .act("h", "home"),
             Stage::Live
                 if matches!(
                     self.panel,
@@ -1816,52 +1877,43 @@ impl Timer {
                     })
                 ) =>
             {
-                Line::from(Span::styled(
-                    "type to search · ↑/↓ pick · ⏎ bind & save · Esc keep running",
-                    theme::muted(),
-                ))
+                Keys::owned()
+                    .motion("up/down", "pick")
+                    .act("enter", "bind & save")
+                    .always("esc", "keep running")
             }
-            Stage::Live if matches!(self.panel, Some(Panel::Bind { .. })) => {
-                Line::from(Span::styled(
-                    "type to search · ↑/↓ pick · ↵ bind/create · Esc cancel",
-                    theme::muted(),
-                ))
-            }
+            Stage::Live if matches!(self.panel, Some(Panel::Bind { .. })) => Keys::owned()
+                .motion("up/down", "pick")
+                .act("enter", "bind/create")
+                .always("esc", "cancel"),
             Stage::Live => {
                 let snap = self.snapshot.as_ref();
                 let paused = snap.is_some_and(|s| s.paused);
                 let bound = snap.is_some_and(|s| s.bound);
-                let pp = if paused {
-                    ("SPC", "resume")
-                } else {
-                    ("SPC", "pause")
-                };
                 let in_focus = snap.is_some_and(|s| s.mode.as_deref() == Some("focus"));
+                let pause = if paused { "resume" } else { "pause" };
                 if bound && in_focus {
-                    widgets::footer_hints(&[
-                        pp,
-                        ("b", "break"),
-                        ("n", "skip"),
-                        ("m", "mode"),
-                        ("s", "end & save"),
-                        ("h", "home"),
-                    ])
+                    Keys::new()
+                        .act("space", pause)
+                        .act("b", "break")
+                        .act("n", "skip")
+                        .act("m", "mode")
+                        .act("s", "end & save")
+                        .act("h", "home")
                 } else if bound {
-                    widgets::footer_hints(&[
-                        pp,
-                        ("i", "instruments"),
-                        ("m", "mode"),
-                        ("s", "end & save"),
-                        ("h", "home"),
-                    ])
+                    Keys::new()
+                        .act("space", pause)
+                        .act("i", "instruments")
+                        .act("m", "mode")
+                        .act("s", "end & save")
+                        .act("h", "home")
                 } else {
-                    widgets::footer_hints(&[
-                        ("/", "bind"),
-                        pp,
-                        ("i", "instruments"),
-                        ("d", "discard"),
-                        ("h", "home"),
-                    ])
+                    Keys::new()
+                        .act("/", "bind")
+                        .act("space", pause)
+                        .act("i", "instruments")
+                        .act("d", "discard")
+                        .act("h", "home")
                 }
             }
         }
@@ -1872,13 +1924,20 @@ fn render_rejected_write(
     frame: &mut Frame,
     area: Rect,
     intent: &Intent,
-    status: u16,
-    title: &str,
-    detail: &str,
     confirm_drop: bool,
+    palette: &Palette,
 ) {
+    let IntentState::Diverged {
+        status,
+        title,
+        detail,
+        ..
+    } = &intent.state
+    else {
+        return;
+    };
     let danger = Style::default()
-        .fg(theme::DANGER)
+        .fg(palette.error())
         .add_modifier(Modifier::BOLD);
     let heading = match intent.kind {
         IntentKind::SegmentCreate { .. } => "Server refused this segment",
@@ -1886,7 +1945,7 @@ fn render_rejected_write(
     };
     let block = ratatui::widgets::Block::default()
         .borders(ratatui::widgets::Borders::ALL)
-        .border_style(Style::default().fg(theme::DANGER))
+        .border_style(Style::default().fg(palette.error()))
         .title(Span::styled(format!(" {heading} "), danger));
     let inner = block.inner(area);
     frame.render_widget(block, area);
@@ -1931,8 +1990,8 @@ fn render_rejected_write(
     let mut lines = vec![
         Line::from(vec![
             Span::styled(what, Style::default().add_modifier(Modifier::BOLD)),
-            Span::styled(format!("  {caption}"), theme::muted()),
-            Span::styled(format!("   queued {} ago", fmt_age(age_s)), theme::muted()),
+            Span::styled(format!("  {caption}"), palette.muted()),
+            Span::styled(format!("   queued {} ago", fmt_age(age_s)), palette.muted()),
         ]),
         Line::from(vec![
             Span::styled(format!("{status}"), danger),
@@ -1942,13 +2001,13 @@ fn render_rejected_write(
                 } else {
                     format!(" {title} — {detail}")
                 },
-                theme::muted(),
+                palette.muted(),
             ),
         ]),
         Line::from(""),
         Line::from(Span::styled(
             "the offending minutes stay in the queue until you decide — nothing is written or dropped behind your back.",
-            theme::muted(),
+            palette.muted(),
         )),
     ];
     if confirm_drop {
@@ -3078,7 +3137,7 @@ mod tests {
         use ratatui::{backend::TestBackend, Terminal};
         let mut terminal = Terminal::new(TestBackend::new(100, 32)).unwrap();
         terminal
-            .draw(|frame| s.render(frame, frame.area()))
+            .draw(|frame| s.render(frame, frame.area(), &crate::ui::theme::tests::coloured()))
             .unwrap();
         terminal
             .backend()
@@ -3154,12 +3213,7 @@ mod tests {
         assert!(text.contains("will sync"), "{text}");
         assert!(!text.contains("segment written"), "not confirmed: {text}");
         // The undo key is gone — there is no server segment to delete yet.
-        let hints: String = s
-            .hints()
-            .spans
-            .iter()
-            .map(|sp| sp.content.as_ref())
-            .collect();
+        let hints = s.keys().text();
         assert!(!hints.contains("undo"), "{hints}");
         // And `u` is inert while it is queued.
         assert!(s.handle(Action::TimerUndo, &api, &tx).await.is_none());
@@ -3519,7 +3573,7 @@ mod tests {
         let backend = TestBackend::new(100, 32);
         let mut terminal = Terminal::new(backend).unwrap();
         terminal
-            .draw(|frame| s.render(frame, frame.area()))
+            .draw(|frame| s.render(frame, frame.area(), &crate::ui::theme::tests::coloured()))
             .unwrap();
         let buffer = terminal.backend().buffer().clone();
         let content: String = buffer.content().iter().map(|c| c.symbol()).collect();
@@ -3549,7 +3603,7 @@ mod tests {
         let backend = TestBackend::new(100, 32);
         let mut terminal = Terminal::new(backend).unwrap();
         terminal
-            .draw(|frame| s.render(frame, frame.area()))
+            .draw(|frame| s.render(frame, frame.area(), &crate::ui::theme::tests::coloured()))
             .unwrap();
         let content: String = terminal
             .backend()
@@ -3582,7 +3636,7 @@ mod tests {
         let backend = TestBackend::new(100, 32);
         let mut terminal = Terminal::new(backend).unwrap();
         terminal
-            .draw(|frame| s.render(frame, frame.area()))
+            .draw(|frame| s.render(frame, frame.area(), &crate::ui::theme::tests::coloured()))
             .unwrap();
         let content: String = terminal
             .backend()
@@ -3658,7 +3712,7 @@ mod tests {
         let backend = TestBackend::new(100, 32);
         let mut terminal = Terminal::new(backend).unwrap();
         terminal
-            .draw(|frame| s.render(frame, frame.area()))
+            .draw(|frame| s.render(frame, frame.area(), &crate::ui::theme::tests::coloured()))
             .unwrap();
         let content: String = terminal
             .backend()
@@ -3695,7 +3749,7 @@ mod tests {
         let render = |s: &mut Timer| {
             let mut terminal = Terminal::new(TestBackend::new(100, 32)).unwrap();
             terminal
-                .draw(|frame| s.render(frame, frame.area()))
+                .draw(|frame| s.render(frame, frame.area(), &crate::ui::theme::tests::coloured()))
                 .unwrap();
             terminal
                 .backend()
@@ -3987,7 +4041,7 @@ mod tests {
         intent
     }
 
-    fn diverged_start() -> Intent {
+    pub(super) fn diverged_start() -> Intent {
         diverged_intent(IntentKind::TimerStart {
             activity_id: Some(9),
             switch: false,
@@ -4162,7 +4216,7 @@ mod tests {
             Action::TimerDivergedLoaded(Some(Box::new(diverged_start()))),
         )
         .await;
-        let hints = format!("{:?}", s.hints());
+        let hints = s.keys().text();
         assert!(hints.contains("keep this side"), "{hints}");
         assert!(hints.contains("keep both"), "{hints}");
         assert!(hints.contains("decide later"), "{hints}");
@@ -4175,7 +4229,7 @@ mod tests {
             Action::TimerDivergedLoaded(Some(Box::new(diverged_stop()))),
         )
         .await;
-        let hints = format!("{:?}", s.hints());
+        let hints = s.keys().text();
         assert!(hints.contains("keep this side"), "{hints}");
         assert!(!hints.contains("keep both"), "{hints}");
     }
@@ -4206,7 +4260,9 @@ mod tests {
         .await;
 
         let mut terminal = Terminal::new(TestBackend::new(100, 14)).unwrap();
-        terminal.draw(|f| s.render(f, f.area())).unwrap();
+        terminal
+            .draw(|f| s.render(f, f.area(), &crate::ui::theme::tests::coloured()))
+            .unwrap();
         let text: String = terminal
             .backend()
             .buffer()
@@ -4224,7 +4280,7 @@ mod tests {
     // ------------------------------------------- the rejected write's face
 
     /// A diverged `SegmentCreate`, exactly as a 422 on replay parks it.
-    fn rejected_segment() -> Intent {
+    pub(super) fn rejected_segment() -> Intent {
         let mut intent = diverged_intent(IntentKind::SegmentCreate {
             activity_id: 9,
             started_at: "2026-07-15T14:02:00Z".parse().unwrap(),
@@ -4459,7 +4515,9 @@ mod tests {
         .await;
 
         let mut terminal = Terminal::new(TestBackend::new(100, 14)).unwrap();
-        terminal.draw(|f| s.render(f, f.area())).unwrap();
+        terminal
+            .draw(|f| s.render(f, f.area(), &crate::ui::theme::tests::coloured()))
+            .unwrap();
         let text: String = terminal
             .backend()
             .buffer()
@@ -4475,7 +4533,7 @@ mod tests {
             "the never-silent line: {text}"
         );
 
-        let hints = format!("{:?}", s.hints());
+        let hints = s.keys().text();
         assert!(hints.contains("edit times"), "{hints}");
         assert!(hints.contains("drop it"), "{hints}");
         assert!(hints.contains("skip & keep queued"), "{hints}");
@@ -5065,7 +5123,9 @@ mod tests {
         )
         .await;
         let mut terminal = Terminal::new(TestBackend::new(60, 32)).unwrap();
-        terminal.draw(|f| s.render(f, f.area())).unwrap();
+        terminal
+            .draw(|f| s.render(f, f.area(), &crate::ui::theme::tests::coloured()))
+            .unwrap();
         let text: String = terminal
             .backend()
             .buffer()
@@ -5108,7 +5168,9 @@ mod tests {
             )
             .await;
             let mut terminal = Terminal::new(TestBackend::new(100, 32)).unwrap();
-            terminal.draw(|f| s.render(f, f.area())).unwrap();
+            terminal
+                .draw(|f| s.render(f, f.area(), &crate::ui::theme::tests::coloured()))
+                .unwrap();
             terminal
                 .backend()
                 .buffer()
@@ -5130,10 +5192,11 @@ mod tests {
         let over = serde_json::json!({
             "running": true, "bound": true, "over": true, "elapsed_seconds": 600
         });
-        assert_eq!(digit_colour(counting).await, theme::ACCENT);
-        assert_eq!(digit_colour(paused).await, theme::MUTED);
-        assert_eq!(digit_colour(on_break).await, theme::MUTED);
-        assert_eq!(digit_colour(over).await, theme::WARN);
+        let coloured = crate::ui::theme::tests::coloured();
+        assert_eq!(digit_colour(counting).await, coloured.accent());
+        assert_eq!(digit_colour(paused).await, coloured.text_secondary());
+        assert_eq!(digit_colour(on_break).await, coloured.text_secondary());
+        assert_eq!(digit_colour(over).await, coloured.notice_warning());
     }
 
     #[tokio::test]
