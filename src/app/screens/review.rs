@@ -13,6 +13,7 @@ use crate::api::{ApiClient, ApiError, Dashboard, Topic, TopicFilters};
 use crate::app::action::Action;
 use crate::app::footer::Keys;
 use crate::messages;
+use crate::ui::marks::{Severity, CHOICE_POINTER};
 use crate::ui::panel::{render_panel_state, PanelFailure, PanelState};
 use crate::ui::search::{self, SearchBox};
 use crate::ui::theme::Palette;
@@ -567,7 +568,10 @@ impl Review {
 
         if due == 0 {
             lines.push(Line::from(Span::styled(
-                "Nothing due — you're all caught up ✓",
+                format!(
+                    "Nothing due — you're all caught up {}",
+                    Severity::Success.mark().text(palette)
+                ),
                 Style::default().fg(palette.notice_success()),
             )));
         } else {
@@ -613,7 +617,10 @@ impl Review {
         if self.done {
             let lines = vec![
                 Line::from(Span::styled(
-                    "Sitting complete ✓",
+                    format!(
+                        "Sitting complete {}",
+                        Severity::Success.mark().text(palette)
+                    ),
                     Style::default()
                         .fg(palette.notice_success())
                         .add_modifier(Modifier::BOLD),
@@ -722,7 +729,7 @@ impl Review {
         .header(Row::new(vec!["TOPIC", "DOMAIN", "STATE", "REV", "IVL"]).style(palette.emphasis()))
         .block(block)
         .row_highlight_style(palette.selection())
-        .highlight_symbol("▌ ");
+        .highlight_symbol(CHOICE_POINTER);
         frame.render_stateful_widget(table, area, &mut self.browse_state);
     }
 
@@ -870,8 +877,8 @@ fn stats_line(d: &Dashboard, palette: &Palette) -> Line<'static> {
 }
 
 fn queue_line(t: &Topic, name_w: usize, palette: &Palette) -> Line<'static> {
-    let name = pad_or_truncate(&topic_name(t), name_w);
-    let domain = pad_or_truncate(&t.domain_name.clone().unwrap_or_default(), 18);
+    let name = super::pad_or_truncate(&topic_name(t), name_w, palette);
+    let domain = super::pad_or_truncate(&t.domain_name.clone().unwrap_or_default(), 18, palette);
     Line::from(vec![
         Span::styled(format!("{name}  "), Style::default()),
         Span::styled(format!("{domain}  "), palette.muted()),
@@ -957,21 +964,11 @@ fn topic_name(t: &Topic) -> String {
         .unwrap_or_else(|| format!("topic #{}", t.subdomain_id))
 }
 
-fn pad_or_truncate(s: &str, width: usize) -> String {
-    let len = s.chars().count();
-    if len > width {
-        let mut out: String = s.chars().take(width.saturating_sub(1)).collect();
-        out.push('…');
-        out
-    } else {
-        format!("{s:<width$}")
-    }
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
     use crate::config::{Config, Environment};
+    use crate::ui::theme::tests::on_screen;
     use crossterm::event::{KeyEvent, KeyModifiers};
     use ratatui::backend::TestBackend;
     use ratatui::Terminal;
@@ -1307,7 +1304,10 @@ mod tests {
         assert!(s.dashboard.is_none(), "no dashboard invented on failure");
         let text = render(&mut s);
         assert!(
-            text.contains("✖ couldn't load review"),
+            text.contains(&format!(
+                "{} couldn't load review",
+                on_screen(Severity::Error.mark())
+            )),
             "loud failure: {text}"
         );
         assert!(text.contains("HTTP 500"), "names the reason: {text}");
@@ -1360,7 +1360,7 @@ mod tests {
             "no-matches line: {text}"
         );
         assert!(
-            !text.contains("✖"),
+            !text.contains(on_screen(Severity::Error.mark())),
             "empty is never dressed up as a failure: {text}"
         );
     }
@@ -1522,7 +1522,13 @@ mod tests {
             "reported once, in the panel — no notify tile"
         );
         let text = render(&mut s);
-        assert!(text.contains("✖ couldn't load topics"), "{text}");
+        assert!(
+            text.contains(&format!(
+                "{} couldn't load topics",
+                on_screen(Severity::Error.mark())
+            )),
+            "{text}"
+        );
     }
 
     #[tokio::test]

@@ -9,6 +9,7 @@ use crate::api::{derive_title_content, Anchor, ApiClient, ApiError, Note, NoteFi
 use crate::auth::TokenProvider;
 use crate::config::Config;
 use crate::queue::QueuedClient;
+use crate::ui::marks::Severity;
 use crate::ui::theme::{paint, Ink, Palette};
 
 #[derive(Args)]
@@ -196,7 +197,7 @@ async fn capture(
             }
             let mut line = format!(
                 "{} captured · \"{}\" · {}",
-                paint("✓", Ink::Success, palette),
+                Severity::Success.mark().painted(palette),
                 truncate(&title, 48),
                 anchor_label(note).unwrap_or_else(|| "loose".into()),
             );
@@ -979,5 +980,38 @@ mod tests {
             Some("true")
         );
         assert_eq!(normalize_archived(Some("nonsense")), None, "active default");
+    }
+
+    #[tokio::test]
+    async fn every_note_verb_piped_prints_no_private_use_codepoint() {
+        use crate::ui::theme::tests::{assert_no_private_use, drawn, piped_declaring};
+        let server = MockServer::start().await;
+        Mock::given(method("POST"))
+            .and(path("/api/v1/notes"))
+            .respond_with(ResponseTemplate::new(201).set_body_json(serde_json::json!({
+                "id": 9, "title": "MVCC", "book_linked": false
+            })))
+            .mount(&server)
+            .await;
+        let mut printed = Vec::new();
+        for declared in [None, Some(cli_ui::GlyphForm::Nerd)] {
+            let palette = piped_declaring(declared);
+            let dir = scratch();
+            let api = client(&server);
+            let queued = queued_at(&api, &dir);
+            let cmd = Some(NoteCmd::Capture(CaptureArgs {
+                text: Some("MVCC".into()),
+                book: None,
+                page: None,
+            }));
+            let out = dispatch(&api, &queued, cmd, false, palette).await.unwrap();
+            assert_no_private_use(&out.out);
+            printed.push(out.out);
+        }
+        assert_eq!(
+            printed[0], printed[1],
+            "declaring the icon font changes nothing piped"
+        );
+        assert!(printed[0][0].contains(drawn(Severity::Success.mark())));
     }
 }

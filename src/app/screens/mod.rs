@@ -45,11 +45,12 @@ pub(crate) fn week_param(offset: i32) -> Option<String> {
     (offset != 0).then(|| iso_week_for_offset(offset))
 }
 
-pub(crate) fn pad_or_truncate(s: &str, width: usize) -> String {
+/// `s` padded to `width` cells, or cut to them ending in the palette's ellipsis.
+pub(crate) fn pad_or_truncate(s: &str, width: usize, palette: &Palette) -> String {
     let len = s.chars().count();
     if len > width {
         let mut out: String = s.chars().take(width.saturating_sub(1)).collect();
-        out.push('…');
+        out.push_str(palette.ellipsis());
         out
     } else {
         format!("{s:<width$}")
@@ -376,6 +377,7 @@ impl Screen {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::ui::theme::tests::{coloured, piped};
 
     /// A guard on the source, not a behaviour: a test that walks every
     /// screen walks `ScreenKind::ALL`, so a screen missing from it would go
@@ -458,8 +460,15 @@ mod tests {
 
     #[test]
     fn a_row_label_pads_to_its_column_and_truncates_with_an_ellipsis() {
-        assert_eq!(pad_or_truncate("ddia", 6), "ddia  ");
-        assert_eq!(pad_or_truncate("designing", 6), "desig…");
-        assert_eq!(pad_or_truncate("design", 6), "design");
+        assert_eq!(pad_or_truncate("ddia", 6, &piped()), "ddia  ");
+        assert_eq!(pad_or_truncate("designing", 6, &piped()), "desig…");
+        assert_eq!(pad_or_truncate("design", 6, &piped()), "design");
+    }
+
+    #[test]
+    fn a_cut_row_label_ends_in_the_ellipsis_of_the_chosen_form() {
+        for palette in [piped(), coloured()] {
+            assert!(pad_or_truncate("designing", 6, &palette).ends_with(palette.ellipsis()));
+        }
     }
 }

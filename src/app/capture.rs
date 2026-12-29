@@ -19,6 +19,7 @@ use crate::app::footer::Keys;
 use crate::app::screens::{open_queued, QueuePaths};
 use crate::messages;
 use crate::queue::WriteOutcome;
+use crate::ui::marks::{Severity, CHOICE_POINTER};
 use crate::ui::picker::{Picker, PickerItem};
 use crate::ui::theme::Palette;
 use cli_ui::Level;
@@ -546,8 +547,14 @@ impl QuickCapture {
             frame.render_widget(
                 Paragraph::new(Line::from(vec![
                     Span::styled("  chapter/§  ", palette.muted()),
-                    Span::styled("✖ couldn't load chapters", danger),
-                    Span::styled("  ⏎ retry", palette.emphasis()),
+                    Span::styled(
+                        format!(
+                            "{} couldn't load chapters",
+                            Severity::Error.mark().text(palette)
+                        ),
+                        danger,
+                    ),
+                    Span::styled("  enter retry", palette.emphasis()),
                     // The reason trails so the headline and retry survive
                     // truncation.
                     Span::styled(format!("  ·  {reason}"), palette.muted()),
@@ -620,7 +627,7 @@ impl QuickCapture {
         }
         let list = List::new(items)
             .highlight_style(palette.selection())
-            .highlight_symbol("▌ ");
+            .highlight_symbol(CHOICE_POINTER);
         frame.render_stateful_widget(list, rows[1], &mut self.book_state);
     }
 
@@ -656,7 +663,7 @@ fn field_line(
     cursor: bool,
     palette: &Palette,
 ) -> Line<'static> {
-    let marker = if focused { "▌ " } else { "  " };
+    let marker = if focused { CHOICE_POINTER } else { "  " };
     let value = if focused && cursor {
         format!("{value}_")
     } else {
@@ -811,6 +818,7 @@ fn spawn_save(
 mod tests {
     use super::*;
     use crate::config::{Config, Environment};
+    use crate::ui::theme::tests::on_screen;
     use tokio::sync::mpsc;
 
     fn setup() -> (
@@ -1096,7 +1104,10 @@ mod tests {
         assert!(s.anchor_picker.is_none());
         let text = render_capture(&mut s);
         assert!(
-            text.contains("✖ couldn't load chapters"),
+            text.contains(&format!(
+                "{} couldn't load chapters",
+                on_screen(Severity::Error.mark())
+            )),
             "scoped Tier-2 in the anchor field: {text}"
         );
         assert!(text.contains("retry"), "offers a retry: {text}");

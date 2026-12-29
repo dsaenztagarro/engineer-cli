@@ -136,7 +136,7 @@ pub const ENTRIES: &[Entry] = &[
         aliases: &[],
         kind: Kind::Nav,
         arg: Arg::None,
-        help: "flagged segments (Progress ▸ audit)",
+        help: "flagged segments (Progress > audit)",
         target: Target::Nav(ScreenKind::Audit),
     },
     Entry {

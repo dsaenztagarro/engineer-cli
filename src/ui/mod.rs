@@ -1,5 +1,6 @@
 pub mod blocking;
 pub mod fuzzy;
+pub mod marks;
 pub mod panel;
 pub mod picker;
 pub mod search;

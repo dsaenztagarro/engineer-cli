@@ -12,6 +12,7 @@ use crate::api::{ApiClient, ApiError, CaptureSource};
 use crate::app::action::Action;
 use crate::app::footer::Keys;
 use crate::messages;
+use crate::ui::marks::CHOICE_POINTER;
 use crate::ui::panel::{render_panel_state, PanelFailure, PanelState};
 use crate::ui::theme::Palette;
 use cli_ui::Level;
@@ -346,7 +347,7 @@ impl Connect {
         )
         .header(Row::new(vec!["STATE", "SOURCE", "READS"]).style(palette.emphasis()))
         .row_highlight_style(palette.selection())
-        .highlight_symbol("▌ ");
+        .highlight_symbol(CHOICE_POINTER);
         let mut state = TableState::default();
         state.select(Some(self.selected));
         frame.render_stateful_widget(table, chunks[1], &mut state);
@@ -467,7 +468,7 @@ fn render_connect(
         ]));
         lines.push(Line::from(""));
         lines.push(Line::from(Span::styled(
-            "⏎ connects with this feed · Esc cancels — nothing connects until you say so",
+            "enter connects with this feed · Esc cancels — nothing connects until you say so",
             palette.muted(),
         )));
     } else {
@@ -479,7 +480,7 @@ fn render_connect(
                     .add_modifier(Modifier::BOLD),
             ),
             Span::styled(
-                "  y/⏎ to connect · Esc to cancel — nothing connects until you say so.",
+                "  y/enter to connect · Esc to cancel — nothing connects until you say so.",
                 palette.muted(),
             ),
         ]));
@@ -552,7 +553,7 @@ fn render_disconnect(frame: &mut Frame, area: Rect, source: &CaptureSource, pale
         )),
         Line::from(""),
         Line::from(Span::styled(
-            "y/⏎ to disconnect · Esc to keep it connected.",
+            "y/enter to disconnect · Esc to keep it connected.",
             palette.muted(),
         )),
     ];
@@ -589,6 +590,8 @@ fn trust_row(label: &str, value: &str, palette: &Palette) -> Line<'static> {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::ui::marks::Severity;
+    use crate::ui::theme::tests::on_screen;
     use std::time::Duration;
     use tokio::sync::mpsc;
     use url::Url;
@@ -710,7 +713,10 @@ mod tests {
         assert!(s.sources.is_empty(), "no rows are invented on failure");
         let text = render(&mut s);
         assert!(
-            text.contains("✖ couldn't load sources"),
+            text.contains(&format!(
+                "{} couldn't load sources",
+                on_screen(Severity::Error.mark())
+            )),
             "loud failure: {text}"
         );
         assert!(text.contains("HTTP 500"), "names the reason: {text}");
@@ -727,7 +733,7 @@ mod tests {
         let text = render(&mut s);
         assert!(text.contains("no capture sources"), "calm empty: {text}");
         assert!(
-            !text.contains("✖"),
+            !text.contains(on_screen(Severity::Error.mark())),
             "no failure glyph on an empty list: {text}"
         );
     }

@@ -17,6 +17,7 @@ use crate::app::action::Action;
 use crate::app::footer::Keys;
 use crate::messages;
 use crate::queue::WriteOutcome;
+use crate::ui::marks::{PaceVerdict, QueueState, CHOICE_POINTER};
 use crate::ui::panel::{render_panel_state, PanelFailure, PanelState};
 use crate::ui::picker::{Picker, PickerItem};
 use crate::ui::theme::Palette;
@@ -436,7 +437,10 @@ impl Progress {
 
         for desc in &self.provisional {
             lines.push(Line::from(vec![
-                Span::styled("  ◔ ", Style::default().fg(palette.accent())),
+                Span::styled(
+                    format!("  {} ", QueueState::Queued.mark().text(palette)),
+                    Style::default().fg(QueueState::Queued.mark().colour(palette)),
+                ),
                 Span::raw(desc.clone()),
                 Span::styled("  queued", palette.muted()),
             ]));
@@ -682,10 +686,10 @@ fn meter_line(
     palette: &Palette,
 ) -> Line<'static> {
     let name = reading.target.scope.name().to_lowercase();
-    let label = super::pad_or_truncate(&name, label_w);
+    let label = super::pad_or_truncate(&name, label_w, palette);
     let color = state_color(reading.state, palette);
 
-    let marker = if selected { "▌ " } else { "  " };
+    let marker = if selected { CHOICE_POINTER } else { "  " };
     let mut spans: Vec<Span<'static>> = vec![
         Span::styled(marker.to_string(), Style::default().fg(palette.accent())),
         Span::raw(format!("{label}  ")),
@@ -735,8 +739,11 @@ fn behind_footer(data: &ProgressData, palette: &Palette) -> Line<'static> {
 
     if behind.is_empty() {
         return Line::from(Span::styled(
-            "all targets on pace ✓",
-            Style::default().fg(palette.notice_success()),
+            format!(
+                "all targets on pace {}",
+                PaceVerdict::OnPace.mark().text(palette)
+            ),
+            Style::default().fg(PaceVerdict::OnPace.mark().colour(palette)),
         ));
     }
 
@@ -809,6 +816,8 @@ impl ProgressReading {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::ui::marks::Severity;
+    use crate::ui::theme::tests::on_screen;
 
     fn sample() -> ProgressData {
         serde_json::from_value(serde_json::json!({
@@ -967,8 +976,12 @@ mod tests {
     fn meter_line_marks_the_selected_row() {
         let palette = &crate::ui::theme::tests::coloured();
         let data = sample();
-        assert!(spans_text(&meter_line(&data.targets[0], 18, true, palette)).starts_with('▌'));
-        assert!(!spans_text(&meter_line(&data.targets[0], 18, false, palette)).starts_with('▌'));
+        assert!(spans_text(&meter_line(&data.targets[0], 18, true, palette))
+            .starts_with(CHOICE_POINTER));
+        assert!(
+            !spans_text(&meter_line(&data.targets[0], 18, false, palette))
+                .starts_with(CHOICE_POINTER)
+        );
     }
 
     #[tokio::test]
@@ -1133,7 +1146,10 @@ mod tests {
         );
         let text = render_text(&mut p);
         assert!(
-            text.contains("✖ couldn't load progress"),
+            text.contains(&format!(
+                "{} couldn't load progress",
+                on_screen(Severity::Error.mark())
+            )),
             "loud Tier-2 failure: {text}"
         );
         assert!(text.contains("HTTP 500"), "names the reason: {text}");
@@ -1152,7 +1168,10 @@ mod tests {
             .await;
         assert!(p.failure.is_none(), "a good read clears the Tier-2 failure");
         let text = render_text(&mut p);
-        assert!(!text.contains("✖"), "no failure glyph once loaded: {text}");
+        assert!(
+            !text.contains(on_screen(Severity::Error.mark())),
+            "no failure glyph once loaded: {text}"
+        );
         assert!(text.contains("2026-W27"), "the meters render: {text}");
     }
 
@@ -1487,7 +1506,10 @@ mod tests {
         )
         .await;
         let text = render_text(&mut p);
-        assert!(text.contains("◔"), "the queued marker renders: {text}");
+        assert!(
+            text.contains(on_screen(QueueState::Queued.mark())),
+            "the queued marker renders: {text}"
+        );
         assert!(text.contains("coding · 4h/wk"), "{text}");
 
         p.handle(Action::ProgressLoaded(Box::new(sample())), &api, &tx)

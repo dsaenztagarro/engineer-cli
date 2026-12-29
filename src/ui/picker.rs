@@ -6,6 +6,7 @@ use ratatui::widgets::{Clear, List, ListItem, ListState, Paragraph};
 use ratatui::Frame;
 
 use crate::ui::fuzzy;
+use crate::ui::marks::CHOICE_POINTER;
 use crate::ui::theme::Palette;
 use cli_ui::Styles;
 use cli_ui::{bordered, Focus};
@@ -121,7 +122,7 @@ impl<T> Picker<T> {
             .collect();
         let list = List::new(rows)
             .highlight_style(palette.selection())
-            .highlight_symbol("▌ ");
+            .highlight_symbol(CHOICE_POINTER);
         let mut state = ListState::default();
         state.select(Some(self.cursor));
         frame.render_stateful_widget(list, chunks[1], &mut state);

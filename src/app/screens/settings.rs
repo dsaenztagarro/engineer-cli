@@ -156,6 +156,8 @@ fn spawn_load(api: &ApiClient, tx: &UnboundedSender<Action>) {
 mod tests {
     use super::*;
     use crate::config::{Config, Environment};
+    use crate::ui::marks::Severity;
+    use crate::ui::theme::tests::on_screen;
     use ratatui::{backend::TestBackend, Terminal};
     use tokio::sync::mpsc;
 
@@ -231,7 +233,10 @@ mod tests {
         };
         let content = render_to_string(&mut screen);
         assert!(content.contains("loading…"), "{content}");
-        assert!(!content.contains('✖'), "{content}");
+        assert!(
+            !content.contains(on_screen(Severity::Error.mark())),
+            "{content}"
+        );
     }
 
     #[tokio::test]
@@ -313,7 +318,10 @@ mod tests {
             .map(|c| c.symbol())
             .collect();
         assert!(
-            content.contains("✖ couldn't load settings"),
+            content.contains(&format!(
+                "{} couldn't load settings",
+                on_screen(Severity::Error.mark())
+            )),
             "loud failure: {content}"
         );
         assert!(content.contains("HTTP 500"), "names the reason: {content}");

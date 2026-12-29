@@ -13,6 +13,7 @@ use crate::auth::TokenProvider;
 use crate::config::Config;
 use crate::messages;
 use crate::queue::QueuedClient;
+use crate::ui::marks::{Act, Severity};
 use crate::ui::theme::{paint, Ink, Palette};
 
 #[derive(Args)]
@@ -178,7 +179,7 @@ async fn reflect_dispatch(
             } else {
                 "reflection saved"
             };
-            let mut line = format!("{} {verb} · {iso}", paint("●", Ink::Success, palette));
+            let mut line = format!("{} {verb} · {iso}", Act::Done.mark().painted(palette));
             if provisional {
                 line.push_str(&paint("  · queued (offline)", Ink::Muted, palette));
             }
@@ -244,7 +245,7 @@ async fn plan_dispatch(
             }
             let mut line = format!(
                 "{} planned \"{}\" on {on}",
-                paint("●", Ink::Success, palette),
+                Act::Done.mark().painted(palette),
                 a.title
             );
             if provisional {
@@ -274,15 +275,22 @@ fn human_week(week: &Week, palette: Palette) -> Vec<String> {
     } else {
         for item in week.items() {
             let (word, color) = if item.done {
-                ("done ✓", Ink::Success)
+                (
+                    format!("done {}", Severity::Success.mark().text(&palette)),
+                    Ink::Success,
+                )
             } else if item.state == "left" {
-                ("missed", Ink::Warn)
+                ("missed".to_string(), Ink::Warn)
             } else if item.state == "live" {
-                ("in progress", Ink::Accent)
+                ("in progress".to_string(), Ink::Accent)
             } else {
-                ("planned", Ink::Muted)
+                ("planned".to_string(), Ink::Muted)
             };
-            out.push(format!("  {}  {}", item.title, paint(word, color, palette)));
+            out.push(format!(
+                "  {}  {}",
+                item.title,
+                paint(&word, color, palette)
+            ));
         }
     }
 
@@ -346,7 +354,7 @@ fn problem_text(e: ApiError) -> String {
 mod tests {
     use super::*;
     use crate::api::Week;
-    use crate::ui::theme::tests::piped;
+    use crate::ui::theme::tests::{drawn, piped};
 
     fn week(closed: bool) -> Week {
         serde_json::from_value(serde_json::json!({
@@ -368,15 +376,31 @@ mod tests {
     fn readout_shows_state_per_item_and_the_summary() {
         let lines = human_week(&week(false), piped());
         assert!(lines[0].contains("2026-W29 · in progress"));
-        assert!(lines
-            .iter()
-            .any(|l| l.contains("SICP ch.3") && l.contains("done ✓")));
+        assert!(lines.iter().any(|l| l.contains("SICP ch.3")
+            && l.contains(&format!("done {}", drawn(Severity::Success.mark())))));
         assert!(lines
             .iter()
             .any(|l| l.contains("systems paper") && l.contains("missed")));
         assert!(lines
             .iter()
             .any(|l| l.contains("planned 2 · done 1 · 1.6h logged")));
+    }
+
+    #[test]
+    fn every_week_verb_piped_prints_no_private_use_codepoint() {
+        use crate::ui::theme::tests::{assert_no_private_use, piped_declaring};
+        let printed: Vec<Vec<String>> = [None, Some(cli_ui::GlyphForm::Nerd)]
+            .into_iter()
+            .map(|declared| human_week(&week(false), piped_declaring(declared)))
+            .collect();
+        assert_no_private_use(&printed[0]);
+        assert_eq!(
+            printed[0], printed[1],
+            "declaring the icon font changes nothing piped"
+        );
+        assert!(printed[0]
+            .iter()
+            .any(|l| l.contains(drawn(Severity::Success.mark()))));
     }
 
     #[test]
@@ -560,6 +584,35 @@ mod tests {
                 planned_on: Some("2026-07-13".parse().unwrap()),
                 ..Default::default()
             }
+        }
+
+        #[tokio::test]
+        async fn every_plan_verb_piped_prints_no_private_use_codepoint() {
+            use crate::ui::theme::tests::{assert_no_private_use, drawn, piped_declaring};
+            let server = MockServer::start().await;
+            Mock::given(method("POST"))
+                .and(path("/api/v1/activities"))
+                .respond_with(ResponseTemplate::new(201).set_body_json(serde_json::json!({
+                    "id": 7, "title": "one systems paper", "status": "planned"
+                })))
+                .mount(&server)
+                .await;
+            let mut printed = Vec::new();
+            for declared in [None, Some(cli_ui::GlyphForm::Nerd)] {
+                let api = ApiClient::with_token(Url::parse(&server.uri()).unwrap(), "t".into());
+                let dir = scratch();
+                let queued = queued_at(&api, &dir);
+                let on = "2026-07-13".parse().unwrap();
+                let out =
+                    plan_dispatch(&queued, &create(), on, false, piped_declaring(declared)).await;
+                assert_no_private_use(&out.out);
+                printed.push(out.out);
+            }
+            assert_eq!(
+                printed[0], printed[1],
+                "declaring the icon font changes nothing piped"
+            );
+            assert!(printed[0][0].contains(drawn(crate::ui::marks::Act::Done.mark())));
         }
 
         #[tokio::test]

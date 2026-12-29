@@ -11,6 +11,7 @@ use crate::api::{ApiClient, ApiError, AuditSegment, SegmentUpdate};
 use crate::app::action::Action;
 use crate::app::footer::Keys;
 use crate::messages;
+use crate::ui::marks::CHOICE_POINTER;
 use crate::ui::panel::{render_panel_state, PanelFailure, PanelState};
 use crate::ui::theme::Palette;
 use cli_ui::Level;
@@ -237,7 +238,12 @@ impl Audit {
             let flags = row.flags.join(" · ").replace('_', " ");
             lines.push(Line::from(vec![
                 Span::styled(
-                    if i == self.selected { "▌ " } else { "  " }.to_string(),
+                    if i == self.selected {
+                        CHOICE_POINTER
+                    } else {
+                        "  "
+                    }
+                    .to_string(),
                     style,
                 ),
                 Span::styled(
@@ -381,6 +387,8 @@ fn spawn_delete(api: &ApiClient, tx: &UnboundedSender<Action>, activity_id: i64,
 mod tests {
     use super::*;
     use crate::config::{Config, Environment};
+    use crate::ui::marks::Severity;
+    use crate::ui::theme::tests::on_screen;
     use tokio::sync::mpsc;
 
     fn setup() -> (Audit, ApiClient, mpsc::UnboundedSender<Action>) {
@@ -606,7 +614,10 @@ mod tests {
         assert!(s.rows.is_empty(), "no rows are invented on failure");
         let text = render_to_string(&mut s);
         assert!(
-            text.contains("✖ couldn't load the audit"),
+            text.contains(&format!(
+                "{} couldn't load the audit",
+                on_screen(Severity::Error.mark())
+            )),
             "loud Tier-2 failure: {text}"
         );
         assert!(text.contains("HTTP 500"), "names the reason: {text}");
@@ -627,7 +638,7 @@ mod tests {
         let text = render_to_string(&mut s);
         assert!(text.contains("clean log"), "calm success state: {text}");
         assert!(
-            !text.contains("✖"),
+            !text.contains(on_screen(Severity::Error.mark())),
             "no failure glyph on a clean log: {text}"
         );
     }
@@ -640,7 +651,7 @@ mod tests {
         s.handle(Action::AuditLoaded(Box::new(sample())), &api, &tx)
             .await;
         assert!(s.failure.is_none(), "a good read clears the Tier-2 failure");
-        assert!(!render_to_string(&mut s).contains("✖"));
+        assert!(!render_to_string(&mut s).contains(on_screen(Severity::Error.mark())));
     }
 
     #[tokio::test]

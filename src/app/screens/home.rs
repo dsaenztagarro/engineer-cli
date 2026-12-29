@@ -13,6 +13,7 @@ use crate::api::{ApiClient, ApiError, BookStatus, Today};
 use crate::app::action::Action;
 use crate::app::screens::timer::live_elapsed;
 use crate::messages;
+use crate::ui::marks::{ItemState, TimerState, WorkState};
 use crate::ui::panel::{render_panel_state, PanelFailure, PanelState};
 use crate::ui::theme::Palette;
 use crate::ui::widgets;
@@ -126,18 +127,18 @@ impl Home {
             .direction(Direction::Horizontal)
             .constraints([Constraint::Percentage(40), Constraint::Percentage(60)])
             .split(area);
-        let (glyph, style) = if self.inbox_expiring {
+        let (waiting, style) = if self.inbox_expiring {
             (
-                "▾ ",
+                WorkState::WaitingUrgent.mark(),
                 Style::default()
                     .fg(palette.notice_warning())
                     .add_modifier(Modifier::BOLD),
             )
         } else {
-            ("◧ ", palette.muted())
+            (WorkState::WaitingCalm.mark(), palette.muted())
         };
         let chip = Line::from(vec![
-            Span::styled(glyph, style),
+            Span::styled(format!("{} ", waiting.text(palette)), style),
             Span::styled(format!("inbox {}", self.inbox_pending), style),
             Span::styled("  i →", palette.emphasis()),
         ]);
@@ -150,7 +151,10 @@ impl Home {
         let timer_line = match widgets::timer_cell(&today.timer, elapsed, false, false, palette) {
             Some(spans) => Line::from(spans),
             None => Line::from(vec![
-                Span::styled("○ ", palette.muted()),
+                Span::styled(
+                    format!("{} ", TimerState::None.mark().text(palette)),
+                    palette.muted(),
+                ),
                 Span::styled(
                     "no timer",
                     Style::default()
@@ -175,7 +179,10 @@ impl Home {
 fn pace_line(today: &Today, palette: &Palette) -> Line<'static> {
     match today.pace.as_ref() {
         None => Line::from(vec![
-            Span::styled("✓ ", Style::default().fg(palette.notice_success())),
+            Span::styled(
+                format!("{} ", ItemState::Done.mark().text(palette)),
+                Style::default().fg(palette.notice_success()),
+            ),
             Span::styled(
                 "This week · on pace",
                 Style::default()
@@ -226,7 +233,7 @@ fn render_plan(frame: &mut Frame, area: Rect, today: &Today, palette: &Palette) 
             Paragraph::new(vec![
                 Line::from("Nothing planned for today."),
                 Line::from(Span::styled(
-                    "the day is open — ⎵ p plan it, or ⎵ t just start a timer",
+                    "the day is open — space p plan it, or space t just start a timer",
                     palette.muted(),
                 )),
             ])
@@ -367,11 +374,12 @@ fn render_reading(frame: &mut Frame, area: Rect, today: &Today, palette: &Palett
 }
 
 fn state_glyph(state: &str, palette: &Palette) -> (&'static str, Color) {
+    let plan = |state: ItemState| (state.mark().text(palette), state.mark().colour(palette));
     match state {
-        "done" => ("✓", palette.notice_success()),
-        "live" => ("●", palette.notice_success()),
+        "done" => plan(ItemState::Done),
+        "live" => plan(ItemState::Live),
         "left" => ("·", palette.notice_warning()),
-        _ => ("○", palette.text_secondary()),
+        _ => plan(ItemState::Todo),
     }
 }
 
@@ -426,6 +434,8 @@ fn spawn_inbox_count(api: ApiClient, tx: UnboundedSender<Action>) {
 #[cfg(test)]
 pub(crate) mod tests {
     use super::*;
+    use crate::ui::marks::Severity;
+    use crate::ui::theme::tests::on_screen;
     use ratatui::backend::TestBackend;
     use ratatui::Terminal;
     use tokio::sync::mpsc;
@@ -552,7 +562,10 @@ pub(crate) mod tests {
         assert!(home.today.is_none(), "no aggregate invented on failure");
         let text = render_home(&mut home);
         assert!(
-            text.contains("✖ couldn't load today"),
+            text.contains(&format!(
+                "{} couldn't load today",
+                on_screen(Severity::Error.mark())
+            )),
             "loud failure: {text}"
         );
         assert!(text.contains("HTTP 500"), "names the reason: {text}");
@@ -570,7 +583,7 @@ pub(crate) mod tests {
             home.failure.is_none(),
             "a good read clears the Tier-2 failure"
         );
-        assert!(!render_home(&mut home).contains("✖"));
+        assert!(!render_home(&mut home).contains(on_screen(Severity::Error.mark())));
     }
 
     #[tokio::test]
@@ -667,7 +680,13 @@ pub(crate) mod tests {
         )
         .await;
         let calm = render_home(&mut home);
-        assert!(calm.contains("◧ inbox 2"), "muted chip: {calm}");
+        assert!(
+            calm.contains(&format!(
+                "{} inbox 2",
+                on_screen(WorkState::WaitingCalm.mark())
+            )),
+            "muted chip: {calm}"
+        );
 
         home.handle(
             Action::HomeInboxLoaded {
@@ -680,10 +699,16 @@ pub(crate) mod tests {
         .await;
         let escalated = render_home(&mut home);
         assert!(
-            escalated.contains("▾ inbox 2"),
+            escalated.contains(&format!(
+                "{} inbox 2",
+                on_screen(WorkState::WaitingUrgent.mark())
+            )),
             "escalated chip: {escalated}"
         );
-        assert!(!escalated.contains("◧"), "one glyph at a time: {escalated}");
+        assert!(
+            !escalated.contains(on_screen(WorkState::WaitingCalm.mark())),
+            "one glyph at a time: {escalated}"
+        );
     }
 
     #[tokio::test]
@@ -791,10 +816,10 @@ pub(crate) mod tests {
             .map(|y| (0..buf.area.width).map(|x| buf[(x, y)].symbol()).collect())
             .collect();
         for (glyph, title) in [
-            ("✓", "alpha"),
-            ("●", "bravo"),
+            (on_screen(Severity::Success.mark()), "alpha"),
+            (on_screen(TimerState::Running.mark()), "bravo"),
             ("·", "charlie"),
-            ("○", "delta"),
+            (on_screen(TimerState::Break.mark()), "delta"),
         ] {
             let row = rows
                 .iter()

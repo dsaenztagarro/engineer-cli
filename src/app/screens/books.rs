@@ -11,6 +11,7 @@ use crate::app::action::{Action, BooksFilter};
 use crate::app::footer::Keys;
 use crate::app::screens::ScreenKind;
 use crate::messages;
+use crate::ui::marks::CHOICE_POINTER;
 use crate::ui::panel::{render_panel_state, PanelFailure, PanelState};
 use crate::ui::picker::{Picker, PickerItem};
 use crate::ui::search::{self, SearchBox};
@@ -328,7 +329,7 @@ impl Books {
         let list = List::new(items)
             .block(block)
             .highlight_style(palette.selection())
-            .highlight_symbol("▌ ");
+            .highlight_symbol(CHOICE_POINTER);
         frame.render_stateful_widget(list, area, &mut self.state);
 
         if let Some(p) = &self.picker {
@@ -388,6 +389,8 @@ fn book_label_ref(book: &Book) -> &str {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::ui::marks::Severity;
+    use crate::ui::theme::tests::on_screen;
     use ratatui::backend::TestBackend;
     use ratatui::Terminal;
     use tokio::sync::mpsc;
@@ -430,7 +433,10 @@ mod tests {
         assert!(b.items.is_empty(), "no rows are invented on failure");
         let text = render(&mut b);
         assert!(
-            text.contains("✖ couldn't load books"),
+            text.contains(&format!(
+                "{} couldn't load books",
+                on_screen(Severity::Error.mark())
+            )),
             "loud failure: {text}"
         );
         assert!(text.contains("HTTP 500"), "names the reason: {text}");
@@ -451,7 +457,7 @@ mod tests {
             "calm empty: {text}"
         );
         assert!(
-            !text.contains("✖"),
+            !text.contains(on_screen(Severity::Error.mark())),
             "no failure glyph on an empty shelf: {text}"
         );
     }
@@ -478,7 +484,7 @@ mod tests {
         )
         .await;
         assert!(b.failure.is_none(), "a good read clears the Tier-2 failure");
-        assert!(!render(&mut b).contains("✖"));
+        assert!(!render(&mut b).contains(on_screen(Severity::Error.mark())));
     }
 
     #[tokio::test]

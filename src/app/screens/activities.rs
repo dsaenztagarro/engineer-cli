@@ -13,6 +13,7 @@ use crate::app::action::Action;
 use crate::app::footer::Keys;
 use crate::messages;
 use crate::queue::{self, FoldedActivity, QueueStore, WriteOutcome};
+use crate::ui::marks::{QueueState, CHOICE_POINTER};
 use crate::ui::panel::{render_panel_state, PanelFailure, PanelState};
 use crate::ui::search::{self, SearchBox};
 use crate::ui::theme::Palette;
@@ -575,11 +576,11 @@ impl Activities {
         let table = Table::new(
             rows,
             [
-                Constraint::Length(9),  // status pill (or the ◔ queued mark)
+                Constraint::Length(9),  // status pill (or the queued mark)
                 Constraint::Length(10), // kind
                 Constraint::Min(16),    // title (clipped by the column)
                 Constraint::Length(14), // domain (by name)
-                Constraint::Length(11), // duration (+ the folded ◔+Nm queued)
+                Constraint::Length(11), // duration (+ the folded queued minutes)
                 Constraint::Length(10), // when (relative)
             ],
         )
@@ -589,7 +590,7 @@ impl Activities {
         )
         .block(block)
         .row_highlight_style(palette.selection())
-        .highlight_symbol("▌ ");
+        .highlight_symbol(CHOICE_POINTER);
         frame.render_stateful_widget(table, area, &mut self.state);
     }
 
@@ -737,7 +738,11 @@ fn activity_row(
             .map(|d| format!("{d}m"))
             .unwrap_or_default();
         return Row::new(vec![
-            Cell::from("◔ queued").style(amber),
+            Cell::from(format!(
+                "{} queued",
+                QueueState::Queued.mark().text(palette)
+            ))
+            .style(amber),
             Cell::from(a.kind.clone().unwrap_or_default()).style(palette.muted()),
             Cell::from(Line::from(vec![
                 Span::styled(a.title.clone(), amber),
@@ -763,7 +768,11 @@ fn activity_row(
                 palette.muted(),
             ),
             Span::styled(
-                format!(" ◔+{}m", f.queued_minutes),
+                format!(
+                    " {}+{}m",
+                    QueueState::Queued.mark().text(palette),
+                    f.queued_minutes
+                ),
                 Style::default().fg(palette.notice_warning()),
             ),
         ]))
@@ -833,6 +842,8 @@ fn fmt_relative(ts: Timestamp, now: Timestamp) -> String {
 mod tests {
     use super::*;
     use crate::config::{Config, Environment};
+    use crate::ui::marks::Severity;
+    use crate::ui::theme::tests::on_screen;
     use std::time::Duration;
     use tokio::sync::mpsc;
     use url::Url;
@@ -1028,7 +1039,10 @@ mod tests {
             "no-matches line: {text}"
         );
         assert!(text.contains("zzzz"), "names the query: {text}");
-        assert!(!text.contains("✖"), "not a failure: {text}");
+        assert!(
+            !text.contains(on_screen(Severity::Error.mark())),
+            "not a failure: {text}"
+        );
     }
 
     #[tokio::test]
@@ -1044,7 +1058,10 @@ mod tests {
         assert!(s.items.is_empty(), "no rows are invented on failure");
         let text = render_activities(&mut s);
         assert!(
-            text.contains("✖ couldn't load activities"),
+            text.contains(&format!(
+                "{} couldn't load activities",
+                on_screen(Severity::Error.mark())
+            )),
             "loud failure: {text}"
         );
         assert!(text.contains("HTTP 500"), "names the reason: {text}");
@@ -1056,7 +1073,10 @@ mod tests {
         feed(&mut s, &api, &tx, loaded(vec![], 1, 25, 0)).await;
         let text = render_activities(&mut s);
         assert!(text.contains("No activities here"), "calm empty: {text}");
-        assert!(!text.contains("✖"), "no failure glyph: {text}");
+        assert!(
+            !text.contains(on_screen(Severity::Error.mark())),
+            "no failure glyph: {text}"
+        );
     }
 
     #[tokio::test]
@@ -1309,10 +1329,13 @@ mod tests {
         assert_eq!(s.items[1].activity.title, "Paxos made live");
 
         let text = render_activities(&mut s);
-        assert!(text.contains("◔ queued"), "the mark: {text}");
+        assert!(
+            text.contains(&format!("{} queued", on_screen(QueueState::Queued.mark()))),
+            "the mark: {text}"
+        );
         assert!(text.contains("provisional · queued"), "the state: {text}");
         assert!(
-            text.contains("52m ◔+14m"),
+            text.contains(&format!("52m {}+14m", on_screen(QueueState::Queued.mark()))),
             "queued minutes ride beside the confirmed duration, never summed: {text}"
         );
         assert!(text.contains("Raft leader election"), "mixed: {text}");
@@ -1351,7 +1374,7 @@ mod tests {
             },
         )
         .await;
-        assert_eq!(s.items.len(), 4, "the ◔ row is in the list");
+        assert_eq!(s.items.len(), 4, "the queued row is in the list");
 
         feed(&mut s, &api, &tx, loaded(three(), 1, 25, 3)).await;
         assert_eq!(s.items.len(), 3);

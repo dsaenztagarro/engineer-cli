@@ -15,6 +15,7 @@ use crate::app::footer::Keys;
 use crate::app::screens::ScreenKind;
 use crate::messages;
 use crate::queue::{self, view, Intent, IntentState, QueueStore, QueuedClient};
+use crate::ui::marks::CHOICE_POINTER;
 use crate::ui::panel::{render_panel_state, PanelFailure, PanelState};
 use crate::ui::theme::Palette;
 use cli_ui::Level;
@@ -194,7 +195,7 @@ impl Queue {
         )
         .header(Row::new(vec![h_id, h_intent, h_target, h_age, h_state]).style(palette.emphasis()))
         .row_highlight_style(palette.selection())
-        .highlight_symbol("▌ ");
+        .highlight_symbol(CHOICE_POINTER);
         let mut state = TableState::default();
         state.select(Some(self.selected));
         frame.render_stateful_widget(table, chunks[0], &mut state);
@@ -772,7 +773,7 @@ mod tests {
         assert!(out.is_none());
         assert!(
             recv_matching(&mut rx, |a| matches!(a, Action::Goto(ScreenKind::Timer))).await,
-            "⏎ routes to the shipped reconcile panel on the Timer screen"
+            "enter routes to the shipped reconcile panel on the Timer screen"
         );
     }
 

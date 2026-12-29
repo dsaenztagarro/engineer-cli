@@ -11,9 +11,8 @@ use super::tokens;
 pub enum Ink {
     Accent,
     Muted,
-    // The token set has no decisions for work states yet (the terminal-surface
-    // record), so pace, pills and queue states borrow the notice decisions
-    // whose hues they share.
+    // The token set names no colour for a work state, so pace, pills and queue
+    // states borrow the notice decisions whose hues they share.
     Success,
     Warn,
     Danger,
@@ -177,6 +176,21 @@ impl Palette {
         }
     }
 
+    /// The colour of `ink`, or the terminal's own when uncoloured.
+    pub fn ink(&self, ink: Ink) -> Color {
+        self.role(ink.index())
+    }
+
+    /// Text in `ink`, or in the terminal's own colours when uncoloured.
+    pub fn style_of(&self, ink: Ink) -> ratatui::style::Style {
+        ratatui::style::Style::default().fg(self.ink(ink))
+    }
+
+    /// The ellipsis of a text a widget cut short, in the chosen form.
+    pub fn ellipsis(&self) -> &'static str {
+        self.glyph(tokens::GLYPH_PUNCT_ELLIPSIS)
+    }
+
     /// A role in its token's colour, or the terminal's own when uncoloured.
     fn role(&self, index: u8) -> Color {
         if self.colour {
@@ -260,6 +274,40 @@ pub mod tests {
     /// What a pipe draws: no colour, the Unicode form.
     pub fn piped() -> Palette {
         Palette::new(false, glyph_form(false, None, None, None, UTF8))
+    }
+
+    /// A UTF-8 terminal's palette when the config declares `declared`.
+    pub fn terminal_declaring(declared: Option<GlyphForm>) -> Palette {
+        Palette::decide(true, None, declared, [None, None, UTF8])
+    }
+
+    /// A pipe's palette when the config declares `declared`.
+    pub fn piped_declaring(declared: Option<GlyphForm>) -> Palette {
+        Palette::decide(false, None, declared, [None, None, UTF8])
+    }
+
+    /// What no headless verb prints to a pipe: a character of an icon font,
+    /// in either private-use range.
+    pub fn assert_no_private_use(lines: &[String]) {
+        for line in lines {
+            for c in line.chars() {
+                assert!(
+                    !matches!(u32::from(c), 0xE000..=0xF8FF | 0xF0000..),
+                    "private-use codepoint {c:?} in {line:?}"
+                );
+            }
+        }
+    }
+
+    /// What a pipe draws for `mark`: the Unicode form every script reads today.
+    pub fn drawn(mark: crate::ui::marks::Mark) -> &'static str {
+        mark.text(&piped())
+    }
+
+    /// What a UTF-8 terminal draws for `mark` with nothing declared: the
+    /// icon-font form the screens render in their tests.
+    pub fn on_screen(mark: crate::ui::marks::Mark) -> &'static str {
+        mark.text(&coloured())
     }
 
     /// What a UTF-8 terminal draws with nothing declared: colour, the icon-font form.
@@ -379,14 +427,14 @@ pub mod tests {
 
     #[test]
     fn headless_output_is_plain_when_colour_is_off() {
-        assert_eq!(paint("✗ diverged", Ink::Danger, piped()), "✗ diverged");
+        assert_eq!(paint("diverged", Ink::Danger, piped()), "diverged");
     }
 
     #[test]
     fn danger_ink_paints_with_the_error_token() {
         assert_eq!(
-            paint("✗", Ink::Danger, coloured()),
-            format!("\x1b[38;5;{}m✗\x1b[0m", tokens::ERROR)
+            paint("x", Ink::Danger, coloured()),
+            format!("\x1b[38;5;{}mx\x1b[0m", tokens::ERROR)
         );
     }
 }
