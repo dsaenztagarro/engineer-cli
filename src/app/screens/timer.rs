@@ -1789,6 +1789,13 @@ impl Timer {
                 mode: PickerMode::Stopwatch,
                 confirm: None,
             },
+            Panel::Start {
+                mode: PickerMode::Stopwatch,
+                confirm: Some(TimerCandidate {
+                    id: 1,
+                    title: "Read".into(),
+                }),
+            },
             Panel::Reclaim { selected: 0 },
             Panel::Reconcile {
                 intent: Box::new(tests::diverged_start()),

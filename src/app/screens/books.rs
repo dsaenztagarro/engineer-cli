@@ -114,6 +114,8 @@ impl Books {
             KeyCode::Esc => Some(Action::BooksSearchCancel),
             KeyCode::Enter => Some(Action::BooksSearchSubmit),
             KeyCode::Backspace => Some(Action::BooksSearchBackspace),
+            KeyCode::Down => Some(Action::BooksMove(1)),
+            KeyCode::Up => Some(Action::BooksMove(-1)),
             KeyCode::Char(c) => Some(Action::BooksSearchInput(c)),
             _ => None,
         }

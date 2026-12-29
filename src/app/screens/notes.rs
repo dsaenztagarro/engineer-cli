@@ -130,6 +130,8 @@ impl Notes {
             KeyCode::Esc => Some(Action::NotesSearchCancel),
             KeyCode::Enter => Some(Action::NotesSearchSubmit),
             KeyCode::Backspace => Some(Action::NotesSearchBackspace),
+            KeyCode::Down => Some(Action::NotesMove(1)),
+            KeyCode::Up => Some(Action::NotesMove(-1)),
             KeyCode::Char(c) => Some(Action::NotesSearchInput(c)),
             _ => None,
         }

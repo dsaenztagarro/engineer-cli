@@ -484,11 +484,15 @@ impl Progress {
             declare: Some(Declare::Loading),
             ..Self::default()
         };
+        let scope = Progress {
+            declare: Some(Declare::Scope(Self::scope_picker(&[]))),
+            ..Self::default()
+        };
         let adjust = Progress {
             edit: Some(String::new()),
             ..Self::default()
         };
-        vec![declare, adjust]
+        vec![declare, scope, adjust]
     }
 
     pub fn keys(&self) -> Keys {

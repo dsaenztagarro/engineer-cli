@@ -8,9 +8,8 @@
 //! row narrows the screen's actions leave first, from the last; then its
 //! motions and the keys that close the row, from the last; then the leader,
 //! and `<g> go to` last of all. The keymap asks the same `Keys` whether a key
-//! begins a prefix and whether the state owns the keyboard, and the `?` line
-//! reads the same completion tables, so the row, the help and the keys cannot
-//! disagree.
+//! begins a prefix and whether the state owns the keyboard, so the row and the
+//! keys cannot disagree.
 
 use cli_ui::{Hint, Lead, Theme};
 use crossterm::event::{KeyCode, KeyEvent, KeyModifiers};
@@ -79,6 +78,7 @@ impl Keys {
     pub fn search() -> Self {
         Keys::owned()
             .act("enter", "apply")
+            .motion("up/down", "move")
             .motion("n/N", "next match")
             .always("esc", "cancel")
     }
@@ -355,28 +355,6 @@ impl Prefix {
         let completion = self.completions().iter().find(|done| done.key == c)?;
         action(completion.does, screen)
     }
-}
-
-/// The line `?` shows: the keys every list shares, then each prefix with every
-/// completion it hints.
-pub fn help() -> String {
-    let prefixes = [Prefix::GoTo, Prefix::Leader].map(|prefix| {
-        let completions: Vec<String> = prefix
-            .completions()
-            .iter()
-            .filter_map(|done| done.label.map(|label| format!("{} {label}", done.key)))
-            .collect();
-        format!(
-            "{} {}: {}",
-            prefix.key(),
-            prefix.word(),
-            completions.join(", ")
-        )
-    });
-    format!(
-        "help: j/k move · G bottom · / search · : command · q quit · {}",
-        prefixes.join(" · ")
-    )
 }
 
 fn action(does: Does, screen: &Screen) -> Option<Action> {
@@ -723,25 +701,6 @@ mod tests {
             .find(|span| span.content.contains("<g>") && span.style.bg != Some(palette().accent()))
             .unwrap();
         assert_eq!(top.style.bg, Some(palette().ribbon()));
-    }
-
-    #[test]
-    fn the_help_line_names_every_key_each_prefix_hints() {
-        let help = help();
-        for prefix in [Prefix::GoTo, Prefix::Leader] {
-            let lead = format!("{} {}: ", prefix.key(), prefix.word());
-            let listed = help
-                .split(" · ")
-                .find_map(|part| part.strip_prefix(&lead))
-                .unwrap_or_else(|| panic!("{lead} in {help}"));
-            let listed: Vec<&str> = listed.split(", ").collect();
-            let hinted: Vec<String> = prefix
-                .completions()
-                .iter()
-                .filter_map(|done| done.label.map(|label| format!("{} {label}", done.key)))
-                .collect();
-            assert_eq!(listed, hinted, "{help}");
-        }
     }
 
     #[test]

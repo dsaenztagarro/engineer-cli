@@ -261,6 +261,8 @@ impl Review {
                         KeyCode::Esc => Some(Action::ReviewBrowseSearchCancel),
                         KeyCode::Enter => Some(Action::ReviewBrowseSearchSubmit),
                         KeyCode::Backspace => Some(Action::ReviewBrowseSearchBackspace),
+                        KeyCode::Down => Some(Action::ReviewBrowseMove(1)),
+                        KeyCode::Up => Some(Action::ReviewBrowseMove(-1)),
                         KeyCode::Char(c) => Some(Action::ReviewBrowseSearchInput(c)),
                         _ => None,
                     };

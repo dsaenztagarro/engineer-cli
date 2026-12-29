@@ -200,6 +200,8 @@ impl Activities {
             KeyCode::Esc => Some(Action::ActivitiesSearchCancel),
             KeyCode::Enter => Some(Action::ActivitiesSearchSubmit),
             KeyCode::Backspace => Some(Action::ActivitiesSearchBackspace),
+            KeyCode::Down => Some(Action::ActivitiesMove(1)),
+            KeyCode::Up => Some(Action::ActivitiesMove(-1)),
             KeyCode::Char(c) => Some(Action::ActivitiesSearchInput(c)),
             _ => None,
         }

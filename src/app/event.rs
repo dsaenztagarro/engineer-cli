@@ -6,6 +6,8 @@ use crate::app::action::{Action, BooksFilter};
 use crate::app::screens::{Screen, ScreenKind};
 use crate::app::App;
 
+const HELP: &str = "help: j/k move · gg/G top/bottom · g t/g T next/previous view · g c timer · g p/r goto · / search · : command · <Space> leader · q quit";
+
 pub fn translate(app: &mut App, ev: Event) -> Option<Action> {
     let Event::Key(key) = ev else { return None };
     if key.kind != KeyEventKind::Press {
@@ -55,7 +57,7 @@ pub fn translate(app: &mut App, ev: Event) -> Option<Action> {
         }
         (KeyCode::Char('?'), _) => Some(Action::Notify {
             level: cli_ui::Level::Info,
-            text: crate::app::footer::help(),
+            text: HELP.into(),
         }),
         (KeyCode::Char('r'), KeyModifiers::NONE) => Some(refresh_for(app.current.kind())),
         _ => screen_key(app, key),
@@ -601,6 +603,16 @@ mod tests {
         assert!(press(&mut login, KeyCode::Char('?')).is_none());
     }
 
+    #[test]
+    fn the_help_line_names_the_view_keys_and_the_timers_go_to() {
+        let mut app = app_on(ScreenKind::Home);
+        let Some(Action::Notify { text, .. }) = press(&mut app, KeyCode::Char('?')) else {
+            panic!("? shows the help line");
+        };
+        assert!(text.contains("g t/g T next/previous view"), "{text}");
+        assert!(text.contains("g c timer"), "{text}");
+    }
+
     /// A book's page with its chapters loaded, so its status picker opens.
     async fn a_books_page() -> App {
         let mut app = app_on(ScreenKind::BookDetail);
@@ -726,16 +738,68 @@ mod tests {
         ));
     }
 
+    /// How far an action moves a list, for the actions that move one.
+    fn moves(action: &Action) -> Option<i32> {
+        match action {
+            Action::ActivitiesMove(n)
+            | Action::NotesMove(n)
+            | Action::BooksMove(n)
+            | Action::ReviewBrowseMove(n) => Some(*n),
+            _ => None,
+        }
+    }
+
     #[test]
-    fn help_lists_the_keys_that_complete_the_leader() {
-        let mut app = app_on(ScreenKind::Home);
-        let Some(Action::Notify { text, .. }) = press(&mut app, KeyCode::Char('?')) else {
-            panic!("? shows the help line");
-        };
-        assert!(text.contains("space leader: 1 home, 2 books"), "{text}");
-        assert!(
-            text.contains("g go to: t next view, T previous view, c timer"),
-            "{text}"
+    fn up_and_down_move_the_narrowed_list_while_a_search_is_typed() {
+        use crate::app::footer::Keys;
+        let mut searched = Vec::new();
+        for kind in ScreenKind::ALL {
+            for at in 0..Screen::owned_states(kind).len() {
+                let state = || Screen::owned_states(kind).remove(at);
+                if state().keys() != Keys::search() {
+                    continue;
+                }
+                searched.push(kind);
+                assert!(state().keys().text().contains("<up/down> move"), "{kind:?}");
+                for (code, step) in [(KeyCode::Down, 1), (KeyCode::Up, -1)] {
+                    let mut app = app_on(kind);
+                    app.current = state();
+                    let sent = press(&mut app, code);
+                    assert_eq!(
+                        sent.as_ref().and_then(moves),
+                        Some(step),
+                        "{kind:?}: {sent:?}"
+                    );
+                }
+            }
+        }
+        assert_eq!(
+            searched,
+            [
+                ScreenKind::Books,
+                ScreenKind::Activities,
+                ScreenKind::Notes,
+                ScreenKind::Review
+            ]
         );
+    }
+
+    #[test]
+    fn q_quits_a_state_that_owns_the_keyboard_and_says_so_unless_the_state_takes_q_itself() {
+        let q = KeyEvent::new(KeyCode::Char('q'), KeyModifiers::NONE);
+        for kind in ScreenKind::ALL {
+            for at in 0..Screen::owned_states(kind).len() {
+                let takes_q = Screen::owned_states(kind)
+                    .remove(at)
+                    .intercept_key(q)
+                    .is_some();
+                let mut app = app_on(kind);
+                app.current = Screen::owned_states(kind).remove(at);
+                let offered = app.current.keys().text().contains("<q> quit");
+                let quits = matches!(translate(&mut app, Event::Key(q)), Some(Action::Quit));
+                assert_eq!(quits, !takes_q, "{kind:?} state {at}");
+                assert_eq!(offered, quits, "{kind:?} state {at}");
+            }
+        }
     }
 }

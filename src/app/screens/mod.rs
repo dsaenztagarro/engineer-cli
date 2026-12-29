@@ -397,6 +397,45 @@ mod tests {
         assert_eq!(declared, listed);
     }
 
+    /// A guard on the source, not a behaviour: the ownership tests walk
+    /// `Screen::owned_states`, a list kept by hand, so a screen whose `keys`
+    /// gains a state that owns the keyboard must list a state that draws it.
+    #[test]
+    fn every_state_that_owns_the_keyboard_is_listed_for_the_ownership_tests() {
+        for kind in ScreenKind::ALL {
+            let source = match kind {
+                ScreenKind::Login => include_str!("login.rs"),
+                ScreenKind::Home => include_str!("home.rs"),
+                ScreenKind::Books => include_str!("books.rs"),
+                ScreenKind::BookDetail => include_str!("book_detail.rs"),
+                ScreenKind::ActivityNew => include_str!("activity_new.rs"),
+                ScreenKind::Activities => include_str!("activities.rs"),
+                ScreenKind::Progress => include_str!("progress.rs"),
+                ScreenKind::Timer => include_str!("timer.rs"),
+                ScreenKind::Notes => include_str!("notes.rs"),
+                ScreenKind::Review => include_str!("review.rs"),
+                ScreenKind::Settings => include_str!("settings.rs"),
+                ScreenKind::Audit => include_str!("audit.rs"),
+                ScreenKind::Week => include_str!("week.rs"),
+                ScreenKind::Inbox => include_str!("inbox.rs"),
+                ScreenKind::Connect => include_str!("connect.rs"),
+                ScreenKind::Queue => include_str!("queue.rs"),
+            };
+            let code = source.split("mod tests {").next().unwrap();
+            let sites =
+                code.matches("Keys::owned()").count() + code.matches("Keys::search()").count();
+            let footers: std::collections::BTreeSet<String> = Screen::owned_states(kind)
+                .iter()
+                .map(|state| state.keys().text())
+                .collect();
+            assert!(
+                footers.len() >= sites,
+                "{kind:?}: {sites} states own the keyboard, {} are listed",
+                footers.len()
+            );
+        }
+    }
+
     #[test]
     fn a_week_offset_steps_whole_iso_weeks_from_this_one() {
         let iso = |d: jiff::civil::Date| {
