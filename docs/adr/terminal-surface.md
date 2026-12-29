@@ -2,7 +2,7 @@
 
 **Status:** Accepted · **Decision log:** [#210](https://github.com/dsaenztagarro/engineer-cli/issues/210)
 
-How the client speaks: the TUI and its headless twins, the three tiers every message lands in, one spelling per outcome, where prose is written, the token pipeline every colour and glyph comes from, and which form a glyph is drawn in.
+How the client speaks: the TUI and its headless twins, the three tiers every message lands in, one spelling per outcome, where prose is written, the token pipeline every colour and glyph comes from, which form a glyph is drawn in, and the frame every screen sits in: its footer, its two prefixes and its views.
 
 ## Context
 
@@ -57,14 +57,14 @@ It prints the refusal on `stderr` rather than synthesizing a result.
 ### Every message lands in exactly one of three tiers, chosen by scope and lifetime
 
 ```
-Tier 1  footer notify tile   ui::notify       transient - a keystroke's outcome
+Tier 1  footer notify tile   cli_ui           transient - a keystroke's outcome
 Tier 2  inline panel state   ui::panel        persistent - one region's read failed
 Tier 3  blocking screen      ui::blocking     persistent - whole screen unusable
         search states        ui::search       query-in-title, highlight, n/N
         one spelling         crate::messages  fail_reason / load_failed / offline / ...
 ```
 
-The atoms live in `src/ui/`, and every screen and the quick-capture overlay adopts them.
+The notify tile is cli-ui's, which takes the time it has been up from the application; the other atoms live in `src/ui/`, and every screen and the quick-capture overlay adopts them.
 
 ### A read that failed never renders as empty
 
@@ -141,6 +141,17 @@ The rule itself is [cli-ui](https://github.com/dsaenztagarro/cli-ui)'s, shared b
 The client adds one test of its own, because the rule knows nothing of the output: output that is not a terminal never takes the icon-font form, and draws the Unicode form where the rule chose it, which is what the headless verbs have always printed.
 Its reader may be a file, a log or another machine, none of which has said it has an icon font.
 
+### Every screen sits in cli-ui's frame: a ribbon footer, two pending prefixes, and a row of views
+
+The header, the view row and the footer are [cli-ui](https://github.com/dsaenztagarro/cli-ui)'s chrome, drawn as the other terminal clients of the design system draw them, so the three read as one system; the application keeps no chrome, footer or notification widget of its own.
+
+- **The footer is ribbons of the screen's keys.** Each names one key by its word, `enter`, `esc`, `space`, `tab`, and what it does; a motion pair stays one hint. A screen declares its keys in the order it teaches them, and a narrowing footer lets them leave whole from the last, while motion, `:` and quit never leave. An action the screen cannot perform now keeps its place, unfilled and muted, rather than vanishing.
+- **`g` and `<Space>` are prefixes, offered once each.** A screen at rest offers `<g> go to` and `<space> leader`, ranked above its own actions, and never spells a prefix's second keys; a screen that binds the prefix's key to an action of its own offers that action instead, and a state that takes every key, a field, a picker or a prompt, offers neither. Pressing either leads the footer with the prefix as the selected ribbon and its word, then the keys that complete it, then `<esc> cancel`; a narrowing footer lets the completions leave before the word, and the way out never leaves. Any key that completes nothing cancels.
+- **The views are the application's top-level places**, Home, Timer, Week, Progress, Review, Inbox, Books, Notes and Activities, in the daily loop's order, drawn between the header and the body with the one on screen selected. A screen reached from a view, a book, a new activity, the timer's settings, the segment audit, the inbox's connections and the queue inspector, selects that view; sign-in has no row. No view carries a count: a count is shown only when the application already holds it on every screen without a read of its own.
+- **`g t` and `g T` move to the next and the previous view, wrapping**, as vim moves between tabs, so they are the same keys in every client of the design system; the timer's own go-to is `g c`, and `<Space> t` and Home's `t` still reach it.
+- **The command line keeps the footer row while it is open**, as an input rather than as hints, and a notification takes the row while it lives.
+- **The screen's palette is one decision.** The screen draws on a terminal by the time it draws at all, so its colour turns on `NO_COLOR` alone, set and not empty as [no-color.org](https://no-color.org) defines it, and its glyph form on the rule above; that one value paints the application's widgets and cli-ui's alike, so under `NO_COLOR` the whole screen is plain.
+
 ## Rejected
 
 - **A generic `LoadState<T>` wrapper.** It fits the flat lists but fights the aggregate screens and the `ListState`/`TableState` selection borrowed mutably beside the data at render.
@@ -159,6 +170,9 @@ Its reader may be a file, a log or another machine, none of which has said it ha
 - **A hand copy of the token set.** Nothing would say which revision the client holds, and nothing would catch an edit after the copy.
 - **Detecting an icon font.** No terminal reports its font, so any heuristic guesses wrong on someone's terminal with no way to say so.
 - **An environment variable as a second opt-out.** Two places to declare one preference, and a reader of the config file cannot see the one that won.
+- **A view per screen.** A screen reached from a view is a place inside it, and sixteen tabs shorten to initials at any width.
+- **`]` and `[` to move between views.** Several screens already step weeks and pages with them.
+- **cli-ui's fixed-slot footer.** The other clients draw ribbons, and no design page draws slots for this one.
 
 ## Left open
 
@@ -169,4 +183,4 @@ Its reader may be a file, a log or another machine, none of which has said it ha
 
 ## References
 
-`src/timer_cli.rs` · `src/messages.rs` · `src/ui/notify.rs`, `panel.rs`, `blocking.rs`, `search.rs` · `src/editor.rs` · `src/ui/theme.rs` · `tests/tokens.rs` · `scripts/vendor-designs.sh` · [`AGENTS.md`](../../AGENTS.md) (vendoring the token set) · [cli-ui, which form is drawn](https://github.com/dsaenztagarro/cli-ui#which-form-is-drawn)
+`src/timer_cli.rs` · `src/messages.rs` · `src/ui/panel.rs`, `blocking.rs`, `search.rs` · `src/app/footer.rs`, `views.rs` · `src/editor.rs` · `src/ui/theme.rs` · `tests/tokens.rs` · `scripts/vendor-designs.sh` · [`AGENTS.md`](../../AGENTS.md) (vendoring the token set) · [cli-ui, which form is drawn](https://github.com/dsaenztagarro/cli-ui#which-form-is-drawn)

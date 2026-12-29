@@ -11,12 +11,15 @@ use tokio::sync::mpsc::UnboundedSender;
 
 use crate::api::{ApiClient, ApiError, Note, NoteFilters};
 use crate::app::action::Action;
+use crate::app::footer::Keys;
 use crate::messages;
 use crate::queue::WriteOutcome;
-use crate::ui::notify::Level;
 use crate::ui::panel::{render_panel_state, PanelFailure, PanelState};
 use crate::ui::search::{self, SearchBox};
-use crate::ui::{layout::bordered, theme, widgets};
+use crate::ui::theme::Palette;
+use cli_ui::Level;
+use cli_ui::{bordered, Focus};
+use cli_ui::{Styles, Theme};
 
 use super::{notify_seam_error, open_queued, QueuePaths};
 
@@ -377,9 +380,9 @@ impl Notes {
         }
     }
 
-    pub fn render(&mut self, frame: &mut Frame, area: Rect) {
+    pub fn render(&mut self, frame: &mut Frame, area: Rect, palette: &Palette) {
         if let Some(note) = self.detail.clone() {
-            self.render_detail(frame, area, &note);
+            self.render_detail(frame, area, &note, palette);
             return;
         }
 
@@ -389,7 +392,7 @@ impl Notes {
             "Notes".to_string()
         };
         let title = search::title_with_query(&base, &self.search);
-        let block = bordered(title);
+        let block = bordered(title, Focus::Idle, palette);
 
         if self.items.is_empty() {
             let state = if let Some(f) = &self.failure {
@@ -405,7 +408,7 @@ impl Notes {
                     hint: Some("No notes yet. Press <Space>c anywhere to capture one.".into()),
                 }
             };
-            render_panel_state(frame, area, block, &state);
+            render_panel_state(frame, area, block, &state, palette);
             return;
         }
 
@@ -413,33 +416,33 @@ impl Notes {
         let items: Vec<ListItem> = self
             .items
             .iter()
-            .map(|n| note_list_item(n, &query))
+            .map(|n| note_list_item(n, &query, palette))
             .collect();
         let list = List::new(items)
             .block(block)
-            .highlight_style(theme::selection())
+            .highlight_style(palette.selection())
             .highlight_symbol("▌ ");
         frame.render_stateful_widget(list, area, &mut self.state);
     }
 
-    fn render_detail(&self, frame: &mut Frame, area: Rect, note: &Note) {
+    fn render_detail(&self, frame: &mut Frame, area: Rect, note: &Note, palette: &Palette) {
         let mut lines: Vec<Line> = Vec::new();
         lines.push(Line::from(Span::styled(
             note_headline(note),
             Style::default().add_modifier(Modifier::BOLD),
         )));
         match anchor_line(note) {
-            Some(anchor) => lines.push(Line::from(Span::styled(anchor, theme::focused()))),
-            None => lines.push(Line::from(Span::styled("loose note", theme::muted()))),
+            Some(anchor) => lines.push(Line::from(Span::styled(anchor, palette.emphasis()))),
+            None => lines.push(Line::from(Span::styled("loose note", palette.muted()))),
         }
         if note.archived_at.is_some() {
-            lines.push(Line::from(Span::styled("archived", theme::muted())));
+            lines.push(Line::from(Span::styled("archived", palette.muted())));
         }
         if self.delete_armed {
             lines.push(Line::from(Span::styled(
                 "✖ delete (permanent) — X again to confirm, cannot be undone",
                 Style::default()
-                    .fg(theme::DANGER)
+                    .fg(palette.error())
                     .add_modifier(Modifier::BOLD),
             )));
         }
@@ -454,49 +457,51 @@ impl Notes {
             .collect();
         if !cites.is_empty() {
             lines.push(Line::from(""));
-            lines.push(Line::from(Span::styled("citations", theme::muted())));
+            lines.push(Line::from(Span::styled("citations", palette.muted())));
             for c in cites {
-                lines.push(Line::from(Span::styled(format!("  · {c}"), theme::muted())));
+                lines.push(Line::from(Span::styled(
+                    format!("  · {c}"),
+                    palette.muted(),
+                )));
             }
         }
         frame.render_widget(
             Paragraph::new(lines)
-                .block(bordered("Note"))
+                .block(bordered("Note", Focus::Idle, palette))
                 .wrap(Wrap { trim: false }),
             area,
         );
     }
 
-    pub fn hints(&self) -> Line<'static> {
+    pub fn keys(&self) -> Keys {
         if self.delete_armed {
-            return Line::from(Span::styled(
-                "delete (permanent) — X again to confirm · any key cancels",
-                theme::focused(),
-            ));
+            return Keys::owned()
+                .act("X", "delete for good")
+                .always("esc", "cancel");
         }
         if self.detail.is_some() {
-            return widgets::footer_hints(&[
-                ("e", "edit"),
-                ("a", "archive"),
-                ("u", "detach book"),
-                ("X", "delete"),
-                ("q", "back"),
-            ]);
+            return Keys::owned()
+                .act("e", "edit")
+                .act("a", "archive")
+                .act("u", "detach book")
+                .act("X", "delete")
+                .always("q", "back");
         }
         if self.search.active {
-            return search::search_hints();
+            return Keys::search();
         }
-        let mut hints: Vec<(&str, &str)> = vec![("j/k", "move"), ("↵", "open"), ("/", "search")];
-        if !self.search.is_empty() {
-            hints.push(("n/N", "match"));
-        }
-        hints.extend([
-            ("a", "archive"),
-            ("e", "edit"),
-            ("t", "archived"),
-            ("h", "back"),
-        ]);
-        widgets::footer_hints(&hints)
+        let keys = Keys::new()
+            .motion("j/k", "move")
+            .act("enter", "open")
+            .act("/", "search");
+        let keys = match self.search.is_empty() {
+            true => keys,
+            false => keys.motion("n/N", "match"),
+        };
+        keys.act("a", "archive")
+            .act("e", "edit")
+            .act("t", "archived")
+            .act("h", "back")
     }
 }
 
@@ -531,22 +536,22 @@ pub(crate) fn anchor_line(note: &Note) -> Option<String> {
     })
 }
 
-fn note_list_item(note: &Note, query: &str) -> ListItem<'static> {
+fn note_list_item(note: &Note, query: &str, palette: &Palette) -> ListItem<'static> {
     let archived = note.archived_at.is_some();
     let head_style = if archived {
-        theme::muted()
+        palette.muted()
     } else {
         Style::default().add_modifier(Modifier::BOLD)
     };
-    let mut head_spans = search::highlight(&note_headline(note), query, head_style);
+    let mut head_spans = search::highlight(&note_headline(note), query, head_style, palette);
     if archived {
-        head_spans.push(Span::styled("  (archived)", theme::muted()));
+        head_spans.push(Span::styled("  (archived)", palette.muted()));
     }
     let mut lines = vec![Line::from(head_spans)];
     if let Some(anchor) = anchor_line(note) {
         lines.push(Line::from(Span::styled(
             format!("  {anchor}"),
-            theme::muted(),
+            palette.muted(),
         )));
     }
     ListItem::new(lines)
@@ -647,10 +652,11 @@ mod tests {
     }
 
     fn render_notes(s: &mut Notes) -> String {
+        let palette = &crate::ui::theme::tests::coloured();
         use ratatui::backend::TestBackend;
         use ratatui::Terminal;
         let mut terminal = Terminal::new(TestBackend::new(80, 16)).unwrap();
-        terminal.draw(|f| s.render(f, f.area())).unwrap();
+        terminal.draw(|f| s.render(f, f.area(), palette)).unwrap();
         terminal
             .backend()
             .buffer()
@@ -941,6 +947,7 @@ mod tests {
 
     #[tokio::test]
     async fn an_archived_note_is_dimmed_in_place_not_hidden() {
+        let palette = &crate::ui::theme::tests::coloured();
         use ratatui::backend::TestBackend;
         use ratatui::Terminal;
 
@@ -959,7 +966,7 @@ mod tests {
         )
         .await;
         let mut terminal = Terminal::new(TestBackend::new(80, 16)).unwrap();
-        terminal.draw(|f| s.render(f, f.area())).unwrap();
+        terminal.draw(|f| s.render(f, f.area(), palette)).unwrap();
         let buffer = terminal.backend().buffer().clone();
         let cell_of = |word: &str| {
             let text: Vec<&str> = buffer.content().iter().map(|c| c.symbol()).collect();
@@ -969,8 +976,8 @@ mod tests {
                 .unwrap_or_else(|| panic!("{word} is on screen"));
             buffer.content()[at].clone()
         };
-        assert_eq!(cell_of("shelved").fg, theme::muted().fg.unwrap());
-        assert_eq!(cell_of("(archived)").fg, theme::muted().fg.unwrap());
+        assert_eq!(cell_of("shelved").fg, palette.muted().fg.unwrap());
+        assert_eq!(cell_of("(archived)").fg, palette.muted().fg.unwrap());
         assert!(cell_of("kept").modifier.contains(Modifier::BOLD));
     }
 
@@ -1057,8 +1064,7 @@ mod tests {
     #[test]
     fn match_stepping_is_advertised_only_while_a_query_is_live() {
         let mut s = Notes::default();
-        let hints =
-            |s: &Notes| -> String { s.hints().spans.iter().map(|x| x.content.as_ref()).collect() };
+        let hints = |s: &Notes| -> String { s.keys().text() };
         assert!(!hints(&s).contains("match"));
         s.search.query = "rust".into();
         assert!(hints(&s).contains("match"));

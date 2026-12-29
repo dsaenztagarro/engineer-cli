@@ -9,9 +9,12 @@ use tui_input::Input;
 
 use crate::api::{ActivityCreate, ApiClient, FieldError};
 use crate::app::action::Action;
+use crate::app::footer::Keys;
 use crate::app::screens::{notify_seam_error, open_queued, QueuePaths, ScreenKind, ScreenMode};
-use crate::ui::notify::Level;
-use crate::ui::{layout::bordered, theme, widgets};
+use crate::ui::theme::Palette;
+use cli_ui::Level;
+use cli_ui::{bordered, Focus};
+use cli_ui::{Styles, Theme};
 
 const FIELDS: &[&str] = &["title", "kind", "duration", "notes"];
 
@@ -159,8 +162,8 @@ impl ActivityNew {
         None
     }
 
-    pub fn render(&mut self, frame: &mut Frame, area: Rect) {
-        let outer = bordered("New activity");
+    pub fn render(&mut self, frame: &mut Frame, area: Rect, palette: &Palette) {
+        let outer = bordered("New activity", Focus::Idle, palette);
         let inner = outer.inner(area);
         frame.render_widget(outer, area);
 
@@ -194,16 +197,16 @@ impl ActivityNew {
             let block = Block::default()
                 .borders(Borders::ALL)
                 .border_style(if is_focus {
-                    theme::focused()
+                    palette.emphasis()
                 } else {
-                    ratatui::style::Style::default().fg(theme::BORDER)
+                    ratatui::style::Style::default().fg(palette.rule())
                 })
                 .title(Span::styled(
                     title,
                     if err.is_some() {
-                        ratatui::style::Style::default().fg(theme::DANGER)
+                        ratatui::style::Style::default().fg(palette.error())
                     } else {
-                        theme::muted()
+                        palette.muted()
                     },
                 ));
             let body = if let Some(e) = err {
@@ -212,7 +215,7 @@ impl ActivityNew {
                     Span::raw("    "),
                     Span::styled(
                         format!("⚠ {}", e.detail),
-                        ratatui::style::Style::default().fg(theme::DANGER),
+                        ratatui::style::Style::default().fg(palette.error()),
                     ),
                 ])
             } else {
@@ -226,24 +229,19 @@ impl ActivityNew {
             mode
         );
         frame.render_widget(
-            Paragraph::new(Line::from(Span::styled(footer_text, theme::muted()))),
+            Paragraph::new(Line::from(Span::styled(footer_text, palette.muted()))),
             chunks[4],
         );
     }
 
-    pub fn hints(&self) -> Line<'static> {
+    pub fn keys(&self) -> Keys {
         if matches!(self.mode, ScreenMode::Insert) {
-            return Line::from(Span::styled(
-                "INSERT · type · Esc to leave",
-                theme::focused(),
-            ));
+            return Keys::insert().always("esc", "leave");
         }
-        widgets::footer_hints(&[
-            ("j/k", "field"),
-            ("i", "edit"),
-            ("⎵s", "submit"),
-            ("Esc", "back"),
-        ])
+        Keys::new()
+            .motion("j/k", "field")
+            .act("i", "edit")
+            .always("esc", "back")
     }
 }
 

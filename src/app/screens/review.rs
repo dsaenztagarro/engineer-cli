@@ -11,11 +11,14 @@ use tokio::sync::mpsc::UnboundedSender;
 
 use crate::api::{ApiClient, ApiError, Dashboard, Topic, TopicFilters};
 use crate::app::action::Action;
+use crate::app::footer::Keys;
 use crate::messages;
-use crate::ui::notify::Level;
 use crate::ui::panel::{render_panel_state, PanelFailure, PanelState};
 use crate::ui::search::{self, SearchBox};
-use crate::ui::{layout::bordered, theme, widgets};
+use crate::ui::theme::Palette;
+use cli_ui::Level;
+use cli_ui::{bordered, Focus};
+use cli_ui::{Styles, Theme};
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Rating {
@@ -343,7 +346,7 @@ impl Review {
                         self.rating_in_flight = false;
                     }
                     None => {
-                        return Some((Level::Info, "nothing due — you're all caught up".into()))
+                        return Some((Level::Info, "nothing due — you're all caught up".into()));
                     }
                 }
             }
@@ -529,22 +532,22 @@ impl Review {
         }
     }
 
-    pub fn render(&mut self, frame: &mut Frame, area: Rect) {
+    pub fn render(&mut self, frame: &mut Frame, area: Rect, palette: &Palette) {
         match self.stage {
-            Stage::Dashboard => self.render_dashboard(frame, area),
-            Stage::Sitting => self.render_sitting(frame, area),
+            Stage::Dashboard => self.render_dashboard(frame, area, palette),
+            Stage::Sitting => self.render_sitting(frame, area, palette),
             Stage::Browse => {
                 if let Some(t) = self.detail.clone() {
-                    self.render_detail(frame, area, &t);
+                    self.render_detail(frame, area, &t, palette);
                 } else {
-                    self.render_browse(frame, area);
+                    self.render_browse(frame, area, palette);
                 }
             }
         }
     }
 
-    fn render_dashboard(&self, frame: &mut Frame, area: Rect) {
-        let block = bordered("Review");
+    fn render_dashboard(&self, frame: &mut Frame, area: Rect, palette: &Palette) {
+        let block = bordered("Review", Focus::Idle, palette);
         // No heatmap, though the payload carries one — a decided non-goal
         // (the scope record), not a gap to fill.
         let Some(d) = &self.dashboard else {
@@ -553,7 +556,7 @@ impl Review {
             } else {
                 PanelState::Loading
             };
-            render_panel_state(frame, area, block, &state);
+            render_panel_state(frame, area, block, &state, palette);
             return;
         };
 
@@ -563,33 +566,33 @@ impl Review {
         if due == 0 {
             lines.push(Line::from(Span::styled(
                 "Nothing due — you're all caught up ✓",
-                Style::default().fg(theme::SUCCESS),
+                Style::default().fg(palette.notice_success()),
             )));
         } else {
             lines.push(Line::from(vec![
                 Span::styled(
                     format!("{due} topic{} due", if due == 1 { "" } else { "s" }),
-                    theme::header(),
+                    palette.emphasis(),
                 ),
                 Span::styled(
                     format!("  ·  ~{} min", d.est_minutes.max(0)),
-                    theme::muted(),
+                    palette.muted(),
                 ),
             ]));
             lines.push(Line::from(Span::styled(
                 "press ↵ to start the sitting",
-                theme::muted(),
+                palette.muted(),
             )));
         }
 
         lines.push(Line::from(""));
-        lines.push(stats_line(d));
+        lines.push(stats_line(d, palette));
         lines.push(Line::from(""));
 
         if due > 0 {
             lines.push(Line::from(Span::styled(
                 "QUEUE · urgency order",
-                theme::header(),
+                palette.emphasis(),
             )));
             let name_w = d
                 .queue
@@ -599,22 +602,22 @@ impl Review {
                 .unwrap_or(10)
                 .clamp(10, 28);
             for t in &d.queue {
-                lines.push(queue_line(t, name_w));
+                lines.push(queue_line(t, name_w, palette));
             }
         }
 
         frame.render_widget(Paragraph::new(lines).block(block), area);
     }
 
-    fn render_sitting(&self, frame: &mut Frame, area: Rect) {
-        let block = bordered("Review · sitting");
+    fn render_sitting(&self, frame: &mut Frame, area: Rect, palette: &Palette) {
+        let block = bordered("Review · sitting", Focus::Idle, palette);
 
         if self.done {
             let lines = vec![
                 Line::from(Span::styled(
                     "Sitting complete ✓",
                     Style::default()
-                        .fg(theme::SUCCESS)
+                        .fg(palette.notice_success())
                         .add_modifier(Modifier::BOLD),
                 )),
                 Line::from(""),
@@ -624,10 +627,10 @@ impl Review {
                         self.rated,
                         if self.rated == 1 { "" } else { "s" }
                     ),
-                    theme::muted(),
+                    palette.muted(),
                 )),
                 Line::from(""),
-                Line::from(Span::styled("press ↵ or Esc to return", theme::muted())),
+                Line::from(Span::styled("press ↵ or Esc to return", palette.muted())),
             ];
             frame.render_widget(Paragraph::new(lines).block(block), area);
             return;
@@ -644,10 +647,10 @@ impl Review {
             Style::default().add_modifier(Modifier::BOLD),
         )));
         if let Some(dn) = &t.domain_name {
-            lines.push(Line::from(Span::styled(dn.clone(), theme::muted())));
+            lines.push(Line::from(Span::styled(dn.clone(), palette.muted())));
         }
         lines.push(Line::from(""));
-        lines.push(Line::from(Span::styled(context_line(t), theme::muted())));
+        lines.push(Line::from(Span::styled(context_line(t), palette.muted())));
 
         if !t.notes.is_empty() {
             lines.push(Line::from(""));
@@ -661,11 +664,11 @@ impl Review {
             "How well did you remember?",
             Style::default().add_modifier(Modifier::BOLD),
         )));
-        lines.push(rating_hints_line(t));
+        lines.push(rating_hints_line(t, palette));
         lines.push(Line::from(""));
         lines.push(Line::from(Span::styled(
             format!("{} rated this sitting", self.rated),
-            theme::muted(),
+            palette.muted(),
         )));
 
         frame.render_widget(
@@ -676,18 +679,19 @@ impl Review {
         );
     }
 
-    fn render_browse(&mut self, frame: &mut Frame, area: Rect) {
-        let block =
-            bordered(self.browse_title()).title_bottom(self.browse_status().right_aligned());
+    fn render_browse(&mut self, frame: &mut Frame, area: Rect, palette: &Palette) {
+        let block = bordered(self.browse_title(), Focus::Idle, palette)
+            .title_bottom(self.browse_status(palette).right_aligned());
 
         if self.topics.is_empty() {
             if let Some(f) = &self.failure {
-                render_panel_state(frame, area, block, &PanelState::Failed(f.clone()));
+                render_panel_state(frame, area, block, &PanelState::Failed(f.clone()), palette);
             } else if self.browse_loading {
-                render_panel_state(frame, area, block, &PanelState::Loading);
+                render_panel_state(frame, area, block, &PanelState::Loading, palette);
             } else if !self.search.is_empty() {
                 frame.render_widget(
-                    Paragraph::new(search::no_matches_line(&self.search.query)).block(block),
+                    Paragraph::new(search::no_matches_line(&self.search.query, palette))
+                        .block(block),
                     area,
                 );
             } else {
@@ -698,6 +702,7 @@ impl Review {
                     &PanelState::Empty {
                         hint: Some("No topics.".into()),
                     },
+                    palette,
                 );
             }
             return;
@@ -706,7 +711,7 @@ impl Review {
         let rows: Vec<Row> = self
             .topics
             .iter()
-            .map(|t| topic_row(t, &self.search.query))
+            .map(|t| topic_row(t, &self.search.query, palette))
             .collect();
         let table = Table::new(
             rows,
@@ -718,24 +723,24 @@ impl Review {
                 Constraint::Length(8),  // interval
             ],
         )
-        .header(Row::new(vec!["TOPIC", "DOMAIN", "STATE", "REV", "IVL"]).style(theme::header()))
+        .header(Row::new(vec!["TOPIC", "DOMAIN", "STATE", "REV", "IVL"]).style(palette.emphasis()))
         .block(block)
-        .row_highlight_style(theme::selection())
+        .row_highlight_style(palette.selection())
         .highlight_symbol("▌ ");
         frame.render_stateful_widget(table, area, &mut self.browse_state);
     }
 
-    fn render_detail(&self, frame: &mut Frame, area: Rect, t: &Topic) {
+    fn render_detail(&self, frame: &mut Frame, area: Rect, t: &Topic, palette: &Palette) {
         let mut lines: Vec<Line> = Vec::new();
         lines.push(Line::from(Span::styled(
             topic_name(t),
             Style::default().add_modifier(Modifier::BOLD),
         )));
         if let Some(dn) = &t.domain_name {
-            lines.push(Line::from(Span::styled(dn.clone(), theme::muted())));
+            lines.push(Line::from(Span::styled(dn.clone(), palette.muted())));
         }
         lines.push(Line::from(""));
-        lines.push(Line::from(Span::styled(context_line(t), theme::muted())));
+        lines.push(Line::from(Span::styled(context_line(t), palette.muted())));
 
         if !t.notes.is_empty() {
             lines.push(Line::from(""));
@@ -745,12 +750,12 @@ impl Review {
         }
 
         lines.push(Line::from(""));
-        lines.push(Line::from(Span::styled("rate:", theme::muted())));
-        lines.push(rating_hints_line(t));
+        lines.push(Line::from(Span::styled("rate:", palette.muted())));
+        lines.push(rating_hints_line(t, palette));
 
         frame.render_widget(
             Paragraph::new(lines)
-                .block(bordered("Review · topic"))
+                .block(bordered("Review · topic", Focus::Idle, palette))
                 .wrap(Wrap { trim: false }),
             area,
         );
@@ -761,7 +766,7 @@ impl Review {
         search::title_with_query(&format!("Review · browse · {sort}"), &self.search)
     }
 
-    fn browse_status(&self) -> Line<'static> {
+    fn browse_status(&self, palette: &Palette) -> Line<'static> {
         let total = if self.total > 0 {
             self.total
         } else {
@@ -776,55 +781,45 @@ impl Review {
         if self.browse_loading {
             s.push_str("· loading… ");
         }
-        Line::from(Span::styled(s, theme::muted()))
+        Line::from(Span::styled(s, palette.muted()))
     }
 
-    pub fn hints(&self) -> Line<'static> {
+    pub fn keys(&self) -> Keys {
         match self.stage {
-            Stage::Dashboard => widgets::footer_hints(&[
-                ("↵/s", "start"),
-                ("b", "browse"),
-                ("r", "refresh"),
-                ("h", "home"),
-            ]),
-            Stage::Sitting => {
-                if self.done {
-                    widgets::footer_hints(&[("↵/Esc", "done")])
-                } else {
-                    widgets::footer_hints(&[
-                        ("f", "forgot"),
-                        ("z", "fuzzy"),
-                        ("s", "solid"),
-                        ("i", "instant"),
-                        ("Esc", "exit"),
-                    ])
-                }
+            Stage::Dashboard => Keys::new()
+                .act("enter", "start")
+                .act("b", "browse")
+                .act("r", "refresh")
+                .act("h", "home"),
+            Stage::Sitting if self.done => Keys::owned().always("esc", "done"),
+            Stage::Sitting => Keys::owned()
+                .act("f", "forgot")
+                .act("z", "fuzzy")
+                .act("s", "solid")
+                .act("i", "instant")
+                .always("esc", "exit"),
+            Stage::Browse if self.detail.is_some() => {
+                Keys::owned().act("f/z/s/i", "rate").always("esc", "close")
             }
+            Stage::Browse if self.search.active => Keys::search(),
             Stage::Browse => {
-                if self.detail.is_some() {
-                    widgets::footer_hints(&[("f/z/s/i", "rate"), ("↵/Esc", "close")])
-                } else if self.search.active {
-                    search::search_hints()
-                } else {
-                    let mut hints: Vec<(&str, &str)> = vec![
-                        ("j/k", "move"),
-                        ("↵", "detail"),
-                        ("s", "sort"),
-                        ("[ ]", "page"),
-                        ("/", "find"),
-                    ];
-                    if !self.search.is_empty() {
-                        hints.push(("n/N", "match"));
-                    }
-                    hints.push(("h", "back"));
-                    widgets::footer_hints(&hints)
-                }
+                let keys = Keys::new()
+                    .motion("j/k", "move")
+                    .act("enter", "detail")
+                    .act("s", "sort")
+                    .motion("[/]", "page")
+                    .act("/", "find");
+                let keys = match self.search.is_empty() {
+                    true => keys,
+                    false => keys.motion("n/N", "match"),
+                };
+                keys.act("h", "back")
             }
         }
     }
 }
 
-fn stats_line(d: &Dashboard) -> Line<'static> {
+fn stats_line(d: &Dashboard, palette: &Palette) -> Line<'static> {
     let s = &d.stats;
     let mut parts = vec![
         format!(
@@ -838,32 +833,37 @@ fn stats_line(d: &Dashboard) -> Line<'static> {
     if let Some(avg) = s.avg_interval {
         parts.push(format!("avg {avg}d interval"));
     }
-    Line::from(Span::styled(parts.join("  ·  "), theme::muted()))
+    Line::from(Span::styled(parts.join("  ·  "), palette.muted()))
 }
 
-fn queue_line(t: &Topic, name_w: usize) -> Line<'static> {
+fn queue_line(t: &Topic, name_w: usize, palette: &Palette) -> Line<'static> {
     let name = pad_or_truncate(&topic_name(t), name_w);
     let domain = pad_or_truncate(&t.domain_name.clone().unwrap_or_default(), 18);
     Line::from(vec![
         Span::styled(format!("{name}  "), Style::default()),
-        Span::styled(format!("{domain}  "), theme::muted()),
-        Span::styled(freshness(t), theme::muted()),
+        Span::styled(format!("{domain}  "), palette.muted()),
+        Span::styled(freshness(t), palette.muted()),
     ])
 }
 
-fn topic_row(t: &Topic, query: &str) -> Row<'static> {
+fn topic_row(t: &Topic, query: &str, palette: &Palette) -> Row<'static> {
     let iv = t.interval_days.map(|d| format!("{d}d")).unwrap_or_default();
-    let title = Line::from(search::highlight(&topic_name(t), query, Style::default()));
+    let title = Line::from(search::highlight(
+        &topic_name(t),
+        query,
+        Style::default(),
+        palette,
+    ));
     Row::new(vec![
         Cell::from(title),
-        Cell::from(t.domain_name.clone().unwrap_or_default()).style(theme::muted()),
-        Cell::from(t.state.clone()).style(theme::muted()),
-        Cell::from(format!("{}×", t.review_count)).style(theme::muted()),
-        Cell::from(iv).style(theme::muted()),
+        Cell::from(t.domain_name.clone().unwrap_or_default()).style(palette.muted()),
+        Cell::from(t.state.clone()).style(palette.muted()),
+        Cell::from(format!("{}×", t.review_count)).style(palette.muted()),
+        Cell::from(iv).style(palette.muted()),
     ])
 }
 
-fn rating_hints_line(t: &Topic) -> Line<'static> {
+fn rating_hints_line(t: &Topic, palette: &Palette) -> Line<'static> {
     let mut spans: Vec<Span<'static>> = Vec::new();
     for (i, r) in [
         Rating::Forgot,
@@ -879,11 +879,13 @@ fn rating_hints_line(t: &Topic) -> Line<'static> {
         }
         spans.push(Span::styled(
             format!(" {} ", r.key()),
-            Style::default().fg(theme::INK_ON_FILL).bg(theme::ACCENT),
+            Style::default()
+                .fg(palette.text_inverse())
+                .bg(palette.accent()),
         ));
         spans.push(Span::raw(format!(" {}", r.as_str())));
         if let Some(days) = t.forecasts.get(r.as_str()) {
-            spans.push(Span::styled(format!(" →{days}d"), theme::muted()));
+            spans.push(Span::styled(format!(" →{days}d"), palette.muted()));
         }
     }
     Line::from(spans)
@@ -955,8 +957,9 @@ mod tests {
     }
 
     fn render(s: &mut Review) -> String {
+        let palette = &crate::ui::theme::tests::coloured();
         let mut t = Terminal::new(TestBackend::new(80, 20)).unwrap();
-        t.draw(|f| s.render(f, f.area())).unwrap();
+        t.draw(|f| s.render(f, f.area(), palette)).unwrap();
         t.backend()
             .buffer()
             .content()
@@ -1530,8 +1533,7 @@ mod tests {
             ..Default::default()
         };
         let n = || KeyEvent::new(KeyCode::Char('n'), KeyModifiers::NONE);
-        let hints =
-            |s: &Review| -> String { s.hints().spans.iter().map(|x| x.content.as_ref()).collect() };
+        let hints = |s: &Review| -> String { s.keys().text() };
         assert!(s.intercept_key(n()).is_none());
         assert!(!hints(&s).contains("match"));
         s.search.query = "rust".into();
@@ -1544,11 +1546,12 @@ mod tests {
 
     #[test]
     fn rating_hints_show_the_interval_each_rating_would_set() {
+        let palette = &crate::ui::theme::tests::coloured();
         let t = topic(serde_json::json!({
             "subdomain_id": 5, "domain_id": 1, "state": "due", "review_count": 3,
             "forecasts": { "solid": 21 }
         }));
-        let text: String = rating_hints_line(&t)
+        let text: String = rating_hints_line(&t, palette)
             .spans
             .iter()
             .map(|x| x.content.as_ref())

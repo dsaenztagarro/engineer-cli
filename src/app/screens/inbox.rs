@@ -11,11 +11,14 @@ use tokio::sync::mpsc::UnboundedSender;
 
 use crate::api::{ApiClient, ApiError, Task};
 use crate::app::action::Action;
+use crate::app::footer::Keys;
 use crate::inbox_cli::{ACCEPTED, ACKNOWLEDGED, ALREADY_MOVED_ON, REJECTED};
 use crate::messages;
-use crate::ui::notify::Level;
 use crate::ui::panel::{render_panel_state, PanelFailure, PanelState};
-use crate::ui::{layout::bordered, theme, widgets};
+use crate::ui::theme::Palette;
+use cli_ui::Level;
+use cli_ui::{bordered, Focus};
+use cli_ui::{Styles, Theme};
 
 const EXPIRING_SOON_SECS: i64 = 48 * 3600;
 const EXPIRING_URGENT_SECS: i64 = 12 * 3600;
@@ -281,28 +284,28 @@ impl Inbox {
         }
     }
 
-    pub fn render(&mut self, frame: &mut Frame, area: Rect) {
+    pub fn render(&mut self, frame: &mut Frame, area: Rect, palette: &Palette) {
         if let Some(r) = self.rejecting.as_ref() {
-            render_reject(frame, area, r);
+            render_reject(frame, area, r, palette);
             return;
         }
         match self.stage {
-            Stage::List => self.render_list(frame, area),
-            Stage::Draft => self.render_draft(frame, area),
+            Stage::List => self.render_list(frame, area, palette),
+            Stage::Draft => self.render_draft(frame, area, palette),
         }
     }
 
-    fn render_list(&mut self, frame: &mut Frame, area: Rect) {
+    fn render_list(&mut self, frame: &mut Frame, area: Rect, palette: &Palette) {
         let pending = self.tasks.len();
-        let block = bordered(format!("Inbox · {pending} pending"));
+        let block = bordered(format!("Inbox · {pending} pending"), Focus::Idle, palette);
 
         if self.tasks.is_empty() {
             if let Some(f) = &self.failure {
-                render_panel_state(frame, area, block, &PanelState::Failed(f.clone()));
+                render_panel_state(frame, area, block, &PanelState::Failed(f.clone()), palette);
             } else if self.loading {
-                render_panel_state(frame, area, block, &PanelState::Loading);
+                render_panel_state(frame, area, block, &PanelState::Loading, palette);
             } else {
-                render_zero(frame, area, block);
+                render_zero(frame, area, block, palette);
             }
             return;
         }
@@ -313,9 +316,9 @@ impl Inbox {
             .split(block.inner(area));
         frame.render_widget(block, area);
 
-        frame.render_widget(Paragraph::new(count_header(pending)), chunks[0]);
+        frame.render_widget(Paragraph::new(count_header(pending, palette)), chunks[0]);
 
-        let rows: Vec<Row> = self.tasks.iter().map(draft_row).collect();
+        let rows: Vec<Row> = self.tasks.iter().map(|t| draft_row(t, palette)).collect();
         let table = Table::new(
             rows,
             [
@@ -332,30 +335,30 @@ impl Inbox {
                 "SOURCE",
                 "CLUSTERED FROM",
             ])
-            .style(theme::header()),
+            .style(palette.emphasis()),
         )
-        .row_highlight_style(theme::selection())
+        .row_highlight_style(palette.selection())
         .highlight_symbol("▌ ");
         let mut state = TableState::default();
         state.select(Some(self.selected));
         frame.render_stateful_widget(table, chunks[1], &mut state);
     }
 
-    fn render_draft(&mut self, frame: &mut Frame, area: Rect) {
+    fn render_draft(&mut self, frame: &mut Frame, area: Rect, palette: &Palette) {
         let Some(t) = self.current() else {
             self.stage = Stage::List;
             return;
         };
-        let block = bordered("Inbox · draft");
+        let block = bordered("Inbox · draft", Focus::Idle, palette);
         let mut lines: Vec<Line> = Vec::new();
 
         let mut crumb = vec![Span::styled(
             format!("{} of {} pending", self.selected + 1, self.tasks.len()),
-            theme::muted(),
+            palette.muted(),
         )];
-        let badge = due_badge(t);
+        let badge = due_badge(t, palette);
         if !badge.content.is_empty() {
-            crumb.push(Span::styled("   ·   ", theme::muted()));
+            crumb.push(Span::styled("   ·   ", palette.muted()));
             crumb.push(badge);
         }
         lines.push(Line::from(crumb));
@@ -363,7 +366,7 @@ impl Inbox {
 
         lines.push(Line::from(Span::styled(
             (t.automation.as_deref().unwrap_or("automation")).to_string() + " proposes",
-            theme::header(),
+            palette.emphasis(),
         )));
         lines.push(Line::from(Span::styled(
             draft_prompt(t).to_string(),
@@ -379,17 +382,17 @@ impl Inbox {
                 .map(|k| format!("  ·  {k}"))
                 .unwrap_or_default();
             lines.push(Line::from(vec![
-                Span::styled("entity    ", theme::muted()),
+                Span::styled("entity    ", palette.muted()),
                 Span::styled(
                     name.to_string(),
                     Style::default().add_modifier(Modifier::BOLD),
                 ),
-                Span::styled(kind, theme::muted()),
+                Span::styled(kind, palette.muted()),
             ]));
         }
         for (k, v) in context_fields(t) {
             lines.push(Line::from(vec![
-                Span::styled(format!("{k:<10}"), theme::muted()),
+                Span::styled(format!("{k:<10}"), palette.muted()),
                 Span::raw(v),
             ]));
         }
@@ -402,53 +405,56 @@ impl Inbox {
         );
     }
 
-    pub fn hints(&self) -> Line<'static> {
+    pub fn keys(&self) -> Keys {
         if self.rejecting.is_some() {
-            return widgets::footer_hints(&[("⏎", "reject"), ("Esc", "cancel")]);
+            return Keys::owned().act("enter", "reject").always("esc", "cancel");
         }
         match self.stage {
-            Stage::List => widgets::footer_hints(&[
-                ("j/k", "move"),
-                ("⏎", "open"),
-                ("x", "reject"),
-                ("a", "ack"),
-                ("h", "home"),
-            ]),
-            Stage::Draft => widgets::footer_hints(&[
-                ("⏎", "accept"),
-                ("x", "reject"),
-                ("a", "ack"),
-                ("J/K", "next"),
-                ("h", "back"),
-            ]),
+            Stage::List => Keys::new()
+                .motion("j/k", "move")
+                .act("enter", "open")
+                .act("x", "reject")
+                .act("a", "ack")
+                .act("h", "home"),
+            Stage::Draft => Keys::new()
+                .act("enter", "accept")
+                .act("x", "reject")
+                .act("a", "ack")
+                .motion("J/K", "next")
+                .act("h", "back"),
         }
     }
 }
 
-fn count_header(pending: usize) -> Line<'static> {
+fn count_header(pending: usize, palette: &Palette) -> Line<'static> {
     Line::from(vec![
-        Span::styled(format!("{pending} pending"), theme::header()),
-        Span::styled("  ·  expiring first", theme::muted()),
+        Span::styled(format!("{pending} pending"), palette.emphasis()),
+        Span::styled("  ·  expiring first", palette.muted()),
     ])
 }
 
-fn render_zero(frame: &mut Frame, area: Rect, block: ratatui::widgets::Block<'static>) {
+fn render_zero(
+    frame: &mut Frame,
+    area: Rect,
+    block: ratatui::widgets::Block<'static>,
+    palette: &Palette,
+) {
     let lines = vec![
         Line::from(""),
         Line::from(Span::styled(
             "✓ Inbox clear.",
             Style::default()
-                .fg(theme::SUCCESS)
+                .fg(palette.notice_success())
                 .add_modifier(Modifier::BOLD),
         )),
         Line::from(""),
         Line::from(Span::styled(
             "Nothing to triage. New commits surface here when the",
-            theme::muted(),
+            palette.muted(),
         )),
         Line::from(Span::styled(
             "automation clusters them — quietly, as a count.",
-            theme::muted(),
+            palette.muted(),
         )),
     ];
     frame.render_widget(
@@ -459,54 +465,54 @@ fn render_zero(frame: &mut Frame, area: Rect, block: ratatui::widgets::Block<'st
     );
 }
 
-fn render_reject(frame: &mut Frame, area: Rect, r: &Rejecting) {
+fn render_reject(frame: &mut Frame, area: Rect, r: &Rejecting, palette: &Palette) {
     let mut lines: Vec<Line> = Vec::new();
     lines.push(Line::from(Span::styled(
         format!("▌ {}", r.prompt),
-        theme::selection(),
+        palette.selection(),
     )));
     lines.push(Line::from(""));
     lines.push(Line::from(vec![
         Span::styled(
             "Reject this draft",
             Style::default()
-                .fg(theme::DANGER)
+                .fg(palette.error())
                 .add_modifier(Modifier::BOLD),
         ),
         Span::styled(
             " — it leaves the inbox. Add a reason so the automation learns, or ⏎ to reject.",
-            theme::muted(),
+            palette.muted(),
         ),
     ]));
     lines.push(Line::from(""));
     lines.push(Line::from(Span::styled(
         "reason · optional",
-        theme::muted(),
+        palette.muted(),
     )));
     lines.push(Line::from(vec![
         Span::raw(r.reason.clone()),
-        Span::styled("█", theme::muted()),
+        Span::styled("█", palette.muted()),
     ]));
     frame.render_widget(
         Paragraph::new(lines)
-            .block(bordered("Inbox · reject"))
+            .block(bordered("Inbox · reject", Focus::Idle, palette))
             .wrap(Wrap { trim: false }),
         area,
     );
 }
 
-fn draft_row(t: &Task) -> Row<'static> {
+fn draft_row(t: &Task, palette: &Palette) -> Row<'static> {
     Row::new(vec![
-        Cell::from(Line::from(due_badge(t))),
+        Cell::from(Line::from(due_badge(t, palette))),
         Cell::from(draft_prompt(t).to_string()),
-        Cell::from(t.automation.clone().unwrap_or_else(|| "—".into())).style(theme::muted()),
+        Cell::from(t.automation.clone().unwrap_or_else(|| "—".into())).style(palette.muted()),
         Cell::from(
             t.entity
                 .as_ref()
                 .and_then(|e| e.name.clone())
                 .unwrap_or_default(),
         )
-        .style(theme::muted()),
+        .style(palette.muted()),
     ])
 }
 
@@ -514,7 +520,7 @@ fn draft_prompt(t: &Task) -> &str {
     t.prompt.as_deref().unwrap_or("(draft)")
 }
 
-fn due_badge(t: &Task) -> Span<'static> {
+fn due_badge(t: &Task, palette: &Palette) -> Span<'static> {
     let Some(expires) = t.expires_at else {
         return Span::raw(String::new());
     };
@@ -522,22 +528,28 @@ fn due_badge(t: &Task) -> Span<'static> {
     if secs <= 0 {
         return Span::styled(
             " expired ",
-            Style::default().fg(theme::INK_ON_FILL).bg(theme::DANGER),
+            Style::default()
+                .fg(palette.text_inverse())
+                .bg(palette.error()),
         );
     }
     let label = format!("{} left", left_text(secs));
     if secs < EXPIRING_URGENT_SECS {
         Span::styled(
             format!(" {label} "),
-            Style::default().fg(theme::INK_ON_FILL).bg(theme::DANGER),
+            Style::default()
+                .fg(palette.text_inverse())
+                .bg(palette.error()),
         )
     } else if secs < EXPIRING_SOON_SECS {
         Span::styled(
             format!(" {label} "),
-            Style::default().fg(theme::INK_ON_FILL).bg(theme::WARN),
+            Style::default()
+                .fg(palette.text_inverse())
+                .bg(palette.notice_warning()),
         )
     } else {
-        Span::styled(label, theme::muted())
+        Span::styled(label, palette.muted())
     }
 }
 
@@ -615,10 +627,11 @@ mod tests {
     }
 
     fn render(s: &mut Inbox) -> String {
+        let palette = &crate::ui::theme::tests::coloured();
         use ratatui::backend::TestBackend;
         use ratatui::Terminal;
         let mut terminal = Terminal::new(TestBackend::new(100, 24)).unwrap();
-        terminal.draw(|f| s.render(f, f.area())).unwrap();
+        terminal.draw(|f| s.render(f, f.area(), palette)).unwrap();
         terminal
             .backend()
             .buffer()
@@ -1035,14 +1048,25 @@ mod tests {
 
     #[test]
     fn the_due_badge_escalates_as_expires_at_nears() {
-        let bg = |hours: Option<i64>| due_badge(&task(1, "p", hours)).style.bg;
-        assert_eq!(bg(Some(3)), Some(theme::DANGER), "under 12h is urgent");
-        assert_eq!(bg(Some(24)), Some(theme::WARN), "under 48h is soon");
+        let palette = &crate::ui::theme::tests::coloured();
+        let bg = |hours: Option<i64>| due_badge(&task(1, "p", hours), palette).style.bg;
+        assert_eq!(bg(Some(3)), Some(palette.error()), "under 12h is urgent");
+        assert_eq!(
+            bg(Some(24)),
+            Some(palette.notice_warning()),
+            "under 48h is soon"
+        );
         assert_eq!(bg(Some(100)), None, "further out is a muted read");
-        assert_eq!(due_badge(&task(1, "p", Some(100))).content, "4d left");
-        assert_eq!(due_badge(&task(1, "p", Some(-1))).content, " expired ");
+        assert_eq!(
+            due_badge(&task(1, "p", Some(100)), palette).content,
+            "4d left"
+        );
+        assert_eq!(
+            due_badge(&task(1, "p", Some(-1)), palette).content,
+            " expired "
+        );
         assert!(
-            due_badge(&task(1, "p", None)).content.is_empty(),
+            due_badge(&task(1, "p", None), palette).content.is_empty(),
             "no expiry, no badge"
         );
     }

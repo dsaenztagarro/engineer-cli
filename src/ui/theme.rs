@@ -1,7 +1,7 @@
 use std::io::IsTerminal;
 
 use cli_ui::{GlyphForm, Glyphs, Theme};
-use ratatui::style::{Color, Modifier, Style};
+use ratatui::style::Color;
 
 use super::tokens;
 
@@ -29,20 +29,7 @@ impl Ink {
             Ink::Danger => tokens::ERROR,
         }
     }
-
-    pub const fn color(self) -> Color {
-        Color::Indexed(self.index())
-    }
 }
-
-pub const ACCENT: Color = Ink::Accent.color();
-pub const ACCENT_DIM: Color = Color::Indexed(tokens::ACCENT_DIM);
-pub const BORDER: Color = Color::Indexed(tokens::RULE);
-pub const MUTED: Color = Ink::Muted.color();
-pub const INK_ON_FILL: Color = Color::Indexed(tokens::TEXT_INVERSE);
-pub const SUCCESS: Color = Ink::Success.color();
-pub const WARN: Color = Ink::Warn.color();
-pub const DANGER: Color = Ink::Danger.color();
 
 /// One glyph decision of the token set in its three forms. A sequence's
 /// forms are its frames, one cell each.
@@ -58,6 +45,12 @@ pub struct Glyph {
 /// Colour only on a terminal, and never under `NO_COLOR`.
 fn colour_on(terminal: bool, no_color: bool) -> bool {
     terminal && !no_color
+}
+
+/// Whether `NO_COLOR` asks the screen for no colour: set and not empty, as
+/// no-color.org defines it.
+fn no_color(value: Option<&std::ffi::OsStr>) -> bool {
+    value.is_some_and(|value| !value.is_empty())
 }
 
 /// The glyph form output is drawn in, and the signal that chose it.
@@ -157,6 +150,27 @@ impl Palette {
         palette
     }
 
+    /// The palette of the screen, which draws on a terminal by the time it
+    /// draws at all: colour unless `NO_COLOR` is set and not empty, and the
+    /// form from the declared form and the locale.
+    pub fn screen(declared: Option<GlyphForm>) -> Self {
+        let var = |name| std::env::var(name).ok();
+        let (lc_all, lc_ctype, lang) = (var("LC_ALL"), var("LC_CTYPE"), var("LANG"));
+        let palette = Palette::decide(
+            true,
+            no_color(std::env::var_os("NO_COLOR").as_deref()),
+            declared,
+            [lc_all.as_deref(), lc_ctype.as_deref(), lang.as_deref()],
+        );
+        tracing::debug!(
+            colour = palette.colour,
+            glyphs = palette.form().word(),
+            reason = palette.form.reason.word(),
+            "screen palette decided"
+        );
+        palette
+    }
+
     pub fn coloured(&self) -> bool {
         self.colour
     }
@@ -245,25 +259,6 @@ pub fn paint(s: &str, ink: Ink, palette: Palette) -> String {
     } else {
         s.to_string()
     }
-}
-
-pub fn focused() -> Style {
-    Style::default().fg(ACCENT).add_modifier(Modifier::BOLD)
-}
-
-pub fn muted() -> Style {
-    Style::default().fg(MUTED)
-}
-
-pub fn header() -> Style {
-    Style::default().fg(ACCENT).add_modifier(Modifier::BOLD)
-}
-
-pub fn selection() -> Style {
-    Style::default()
-        .bg(ACCENT_DIM)
-        .fg(INK_ON_FILL)
-        .add_modifier(Modifier::BOLD)
 }
 
 #[cfg(test)]
@@ -372,6 +367,14 @@ pub mod tests {
     #[test]
     fn no_color_keeps_a_terminal_uncoloured() {
         assert!(!colour_on(true, true));
+    }
+
+    #[test]
+    fn the_screen_takes_no_color_set_and_not_empty_as_no_colour() {
+        use std::ffi::OsStr;
+        assert!(no_color(Some(OsStr::new("1"))));
+        assert!(!no_color(Some(OsStr::new(""))));
+        assert!(!no_color(None));
     }
 
     #[test]

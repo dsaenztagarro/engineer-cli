@@ -5,7 +5,10 @@ use ratatui::text::{Line, Span};
 use ratatui::widgets::{Clear, List, ListItem, ListState, Paragraph};
 use ratatui::Frame;
 
-use crate::ui::{fuzzy, layout::bordered, theme};
+use crate::ui::fuzzy;
+use crate::ui::theme::Palette;
+use cli_ui::Styles;
+use cli_ui::{bordered, Focus};
 
 pub struct PickerItem<T> {
     pub label: String,
@@ -78,7 +81,7 @@ impl<T> Picker<T> {
             .map(|&i| self.items[i].label.as_str())
     }
 
-    pub fn render(&self, frame: &mut Frame, area: Rect) {
+    pub fn render(&self, frame: &mut Frame, area: Rect, palette: &Palette) {
         let overlay = centered_rect(60, 60, area);
         let ranked = self.ranked();
         let title = format!(
@@ -87,7 +90,7 @@ impl<T> Picker<T> {
             ranked.len(),
             if ranked.len() == 1 { "" } else { "es" }
         );
-        let block = bordered(title);
+        let block = bordered(title, Focus::Idle, palette);
         let inner = block.inner(overlay);
         frame.render_widget(Clear, overlay);
         frame.render_widget(block, overlay);
@@ -98,15 +101,15 @@ impl<T> Picker<T> {
             .split(inner);
 
         let query_line = Line::from(vec![
-            Span::styled("> ", theme::focused()),
+            Span::styled("> ", palette.emphasis()),
             Span::raw(self.query.clone()),
-            Span::styled("█", theme::muted()),
+            Span::styled("█", palette.muted()),
         ]);
         frame.render_widget(Paragraph::new(query_line), chunks[0]);
 
         if ranked.is_empty() {
             frame.render_widget(
-                Paragraph::new(Span::styled("no matches", theme::muted())),
+                Paragraph::new(Span::styled("no matches", palette.muted())),
                 chunks[1],
             );
             return;
@@ -117,7 +120,7 @@ impl<T> Picker<T> {
             .map(|&i| ListItem::new(self.items[i].label.clone()))
             .collect();
         let list = List::new(rows)
-            .highlight_style(theme::selection())
+            .highlight_style(palette.selection())
             .highlight_symbol("▌ ");
         let mut state = ListState::default();
         state.select(Some(self.cursor));

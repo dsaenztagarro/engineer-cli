@@ -13,9 +13,12 @@ use crate::api::{ApiClient, ApiError, BookStatus, Today};
 use crate::app::action::Action;
 use crate::app::screens::timer::live_elapsed;
 use crate::messages;
-use crate::ui::notify::Level;
 use crate::ui::panel::{render_panel_state, PanelFailure, PanelState};
-use crate::ui::{layout::bordered, theme, widgets};
+use crate::ui::theme::Palette;
+use crate::ui::widgets;
+use cli_ui::Level;
+use cli_ui::{bordered, Focus};
+use cli_ui::{Styles, Theme};
 
 #[derive(Default)]
 pub struct Home {
@@ -74,14 +77,20 @@ impl Home {
         None
     }
 
-    pub fn render(&mut self, frame: &mut Frame, area: Rect) {
+    pub fn render(&mut self, frame: &mut Frame, area: Rect, palette: &Palette) {
         let Some(today) = self.today.as_ref() else {
             let state = if let Some(f) = &self.failure {
                 PanelState::Failed(f.clone())
             } else {
                 PanelState::Loading
             };
-            render_panel_state(frame, area, bordered("Home"), &state);
+            render_panel_state(
+                frame,
+                area,
+                bordered("Home", Focus::Idle, palette),
+                &state,
+                palette,
+            );
             return;
         };
 
@@ -101,16 +110,16 @@ impl Home {
             ])
             .split(area);
 
-        self.render_header_row(frame, chunks[0], today);
-        self.render_lead(frame, chunks[1], today);
-        render_plan(frame, chunks[2], today);
-        render_stats(frame, chunks[3], today);
-        render_reading(frame, chunks[4], today);
+        self.render_header_row(frame, chunks[0], today, palette);
+        self.render_lead(frame, chunks[1], today, palette);
+        render_plan(frame, chunks[2], today, palette);
+        render_stats(frame, chunks[3], today, palette);
+        render_reading(frame, chunks[4], today, palette);
     }
 
-    fn render_header_row(&self, frame: &mut Frame, area: Rect, today: &Today) {
+    fn render_header_row(&self, frame: &mut Frame, area: Rect, today: &Today, palette: &Palette) {
         if self.inbox_pending == 0 {
-            render_date(frame, area, today);
+            render_date(frame, area, today, palette);
             return;
         }
         let cols = Layout::default()
@@ -121,38 +130,42 @@ impl Home {
             (
                 "▾ ",
                 Style::default()
-                    .fg(theme::WARN)
+                    .fg(palette.notice_warning())
                     .add_modifier(Modifier::BOLD),
             )
         } else {
-            ("◧ ", theme::muted())
+            ("◧ ", palette.muted())
         };
         let chip = Line::from(vec![
             Span::styled(glyph, style),
             Span::styled(format!("inbox {}", self.inbox_pending), style),
-            Span::styled("  i →", theme::focused()),
+            Span::styled("  i →", palette.emphasis()),
         ]);
         frame.render_widget(Paragraph::new(chip), cols[0]);
-        render_date(frame, cols[1], today);
+        render_date(frame, cols[1], today, palette);
     }
 
-    fn render_lead(&self, frame: &mut Frame, area: Rect, today: &Today) {
+    fn render_lead(&self, frame: &mut Frame, area: Rect, today: &Today, palette: &Palette) {
         let elapsed = live_elapsed(&today.timer, self.loaded_at);
-        let timer_line = match widgets::timer_cell(&today.timer, elapsed, false, false) {
+        let timer_line = match widgets::timer_cell(&today.timer, elapsed, false, false, palette) {
             Some(spans) => Line::from(spans),
             None => Line::from(vec![
-                Span::styled("○ ", theme::muted()),
+                Span::styled("○ ", palette.muted()),
                 Span::styled(
                     "no timer",
                     Style::default()
-                        .fg(theme::MUTED)
+                        .fg(palette.text_secondary())
                         .add_modifier(Modifier::BOLD),
                 ),
-                Span::styled("   ⎵ t start", theme::muted()),
+                Span::styled("   ⎵ t start", palette.muted()),
             ]),
         };
         frame.render_widget(
-            Paragraph::new(vec![timer_line, pace_line(today)]).block(bordered("")),
+            Paragraph::new(vec![timer_line, pace_line(today, palette)]).block(bordered(
+                "",
+                Focus::Idle,
+                palette,
+            )),
             area,
         );
     }
@@ -160,37 +173,39 @@ impl Home {
 
 /// No meter here: the `/today` fold carries only `delta_minutes`, not the
 /// fill/expected/target a meter needs — that lives on Progress.
-fn pace_line(today: &Today) -> Line<'static> {
+fn pace_line(today: &Today, palette: &Palette) -> Line<'static> {
     match today.pace.as_ref() {
         None => Line::from(vec![
-            Span::styled("✓ ", Style::default().fg(theme::SUCCESS)),
+            Span::styled("✓ ", Style::default().fg(palette.notice_success())),
             Span::styled(
                 "This week · on pace",
                 Style::default()
-                    .fg(theme::SUCCESS)
+                    .fg(palette.notice_success())
                     .add_modifier(Modifier::BOLD),
             ),
-            Span::styled("   nothing behind — the quiet state", theme::muted()),
+            Span::styled("   nothing behind — the quiet state", palette.muted()),
         ]),
         Some(pace) => {
             let hours = pace.worst.delta_minutes as f64 / 60.0;
             Line::from(vec![
-                Span::styled(format!("{:<10}", pace.worst.scope_name), theme::muted()),
+                Span::styled(format!("{:<10}", pace.worst.scope_name), palette.muted()),
                 Span::styled(
                     format!(" behind {hours:.1}h "),
-                    Style::default().fg(theme::INK_ON_FILL).bg(theme::WARN),
+                    Style::default()
+                        .fg(palette.text_inverse())
+                        .bg(palette.notice_warning()),
                 ),
                 Span::styled(
                     format!("   worst of {} targets trailing", pace.behind_count),
-                    theme::muted(),
+                    palette.muted(),
                 ),
-                Span::styled("   g p → Progress", theme::focused()),
+                Span::styled("   g p → Progress", palette.emphasis()),
             ])
         }
     }
 }
 
-fn render_date(frame: &mut Frame, area: Rect, today: &Today) {
+fn render_date(frame: &mut Frame, area: Rect, today: &Today, palette: &Palette) {
     let d = today.date.day;
     let line = format!(
         "{} · {} {} · {}",
@@ -200,12 +215,12 @@ fn render_date(frame: &mut Frame, area: Rect, today: &Today) {
         today.date.week
     );
     frame.render_widget(
-        Paragraph::new(Line::from(Span::styled(line, theme::muted()))).alignment(Alignment::Right),
+        Paragraph::new(Line::from(Span::styled(line, palette.muted()))).alignment(Alignment::Right),
         area,
     );
 }
 
-fn render_plan(frame: &mut Frame, area: Rect, today: &Today) {
+fn render_plan(frame: &mut Frame, area: Rect, today: &Today, palette: &Palette) {
     let plan = &today.plan;
     if plan.items.is_empty() {
         frame.render_widget(
@@ -213,11 +228,11 @@ fn render_plan(frame: &mut Frame, area: Rect, today: &Today) {
                 Line::from("Nothing planned for today."),
                 Line::from(Span::styled(
                     "the day is open — ⎵ p plan it, or ⎵ t just start a timer",
-                    theme::muted(),
+                    palette.muted(),
                 )),
             ])
             .alignment(Alignment::Center)
-            .block(bordered("Today's plan")),
+            .block(bordered("Today's plan", Focus::Idle, palette)),
             area,
         );
         return;
@@ -236,23 +251,23 @@ fn render_plan(frame: &mut Frame, area: Rect, today: &Today) {
         .items
         .iter()
         .map(|it| {
-            let (glyph, gcolor) = state_glyph(&it.state);
+            let (glyph, gcolor) = state_glyph(&it.state, palette);
             let title_cell = match it.moved_from.as_deref() {
                 Some(from) => Cell::from(Line::from(vec![
                     Span::raw(it.title.clone()),
-                    Span::styled(format!("  moved from {from}"), theme::muted()),
+                    Span::styled(format!("  moved from {from}"), palette.muted()),
                 ])),
                 None => Cell::from(it.title.clone()),
             };
             let row = Row::new(vec![
                 Cell::from(glyph).style(Style::default().fg(gcolor)),
-                Cell::from(it.kind.clone().unwrap_or_default()).style(theme::muted()),
+                Cell::from(it.kind.clone().unwrap_or_default()).style(palette.muted()),
                 title_cell,
                 Cell::from(format!("{} / {}m", it.logged_minutes, it.size_minutes))
-                    .style(theme::muted()),
+                    .style(palette.muted()),
             ]);
             if it.state == "live" {
-                row.style(theme::selection())
+                row.style(palette.selection())
             } else {
                 row
             }
@@ -268,37 +283,44 @@ fn render_plan(frame: &mut Frame, area: Rect, today: &Today) {
             Constraint::Length(12),
         ],
     )
-    .block(bordered(title));
+    .block(bordered(title, Focus::Idle, palette));
     frame.render_widget(table, area);
 }
 
-fn render_stats(frame: &mut Frame, area: Rect, today: &Today) {
+fn render_stats(frame: &mut Frame, area: Rect, today: &Today, palette: &Palette) {
     let bold = Style::default().add_modifier(Modifier::BOLD);
-    let sep = Span::styled("   ·   ", theme::muted());
+    let sep = Span::styled("   ·   ", palette.muted());
     let line = Line::from(vec![
-        Span::styled("logged today  ", theme::muted()),
+        Span::styled("logged today  ", palette.muted()),
         Span::styled(fmt_minutes(today.totals.logged_minutes), bold),
         sep.clone(),
-        Span::styled("review  ", theme::muted()),
+        Span::styled("review  ", palette.muted()),
         Span::styled(format!("{} due", today.review.due_count), bold),
         Span::styled(
             format!(" · {} stale", today.review.stale_count),
-            Style::default().fg(theme::WARN),
+            Style::default().fg(palette.notice_warning()),
         ),
-        Span::styled(format!(" · ~{}m", today.review.est_minutes), theme::muted()),
-        Span::styled("  g r →", theme::focused()),
+        Span::styled(
+            format!(" · ~{}m", today.review.est_minutes),
+            palette.muted(),
+        ),
+        Span::styled("  g r →", palette.emphasis()),
         sep,
-        Span::styled("left to plan  ", theme::muted()),
+        Span::styled("left to plan  ", palette.muted()),
         Span::styled(format!("{} items", today.plan.left_count), bold),
     ]);
     frame.render_widget(Paragraph::new(line), area);
 }
 
-fn render_reading(frame: &mut Frame, area: Rect, today: &Today) {
-    let block = bordered(format!("Mid-chapter · {} books", today.reading.len()));
+fn render_reading(frame: &mut Frame, area: Rect, today: &Today, palette: &Palette) {
+    let block = bordered(
+        format!("Mid-chapter · {} books", today.reading.len()),
+        Focus::Idle,
+        palette,
+    );
     if today.reading.is_empty() {
         frame.render_widget(
-            Paragraph::new(Span::styled("No books in progress.", theme::muted())).block(block),
+            Paragraph::new(Span::styled("No books in progress.", palette.muted())).block(block),
             area,
         );
         return;
@@ -309,7 +331,7 @@ fn render_reading(frame: &mut Frame, area: Rect, today: &Today) {
         .iter()
         .map(|b| {
             let mut head = vec![
-                widgets::status_pill(BookStatus::Reading),
+                widgets::status_pill(BookStatus::Reading, palette),
                 Span::raw("  "),
                 Span::styled(
                     b.title.clone(),
@@ -317,16 +339,16 @@ fn render_reading(frame: &mut Frame, area: Rect, today: &Today) {
                 ),
             ];
             if let Some(author) = b.author.as_deref() {
-                head.push(Span::styled(format!("  · {author}"), theme::muted()));
+                head.push(Span::styled(format!("  · {author}"), palette.muted()));
             }
             if let Some(ch) = b.next_chapter.as_ref() {
                 head.push(Span::styled(
                     format!("    next ch.{} · {}", ch.number, ch.title),
-                    theme::muted(),
+                    palette.muted(),
                 ));
             }
 
-            let mut bar = widgets::progress_bar(b.progress_percent.unwrap_or(0.0), 30);
+            let mut bar = widgets::progress_bar(b.progress_percent.unwrap_or(0.0), 30, palette);
             if let Some(total) = b.chapters_total {
                 let read = b
                     .next_chapter
@@ -335,7 +357,7 @@ fn render_reading(frame: &mut Frame, area: Rect, today: &Today) {
                     .unwrap_or(total);
                 bar.spans.push(Span::styled(
                     format!("   ·   {read} / {total} ch"),
-                    theme::muted(),
+                    palette.muted(),
                 ));
             }
 
@@ -345,12 +367,12 @@ fn render_reading(frame: &mut Frame, area: Rect, today: &Today) {
     frame.render_widget(List::new(items).block(block), area);
 }
 
-fn state_glyph(state: &str) -> (&'static str, Color) {
+fn state_glyph(state: &str, palette: &Palette) -> (&'static str, Color) {
     match state {
-        "done" => ("✓", theme::SUCCESS),
-        "live" => ("●", theme::SUCCESS),
-        "left" => ("·", theme::WARN),
-        _ => ("○", theme::MUTED),
+        "done" => ("✓", palette.notice_success()),
+        "live" => ("●", palette.notice_success()),
+        "left" => ("·", palette.notice_warning()),
+        _ => ("○", palette.text_secondary()),
     }
 }
 
@@ -403,7 +425,7 @@ fn spawn_inbox_count(api: ApiClient, tx: UnboundedSender<Action>) {
 }
 
 #[cfg(test)]
-mod tests {
+pub(crate) mod tests {
     use super::*;
     use ratatui::backend::TestBackend;
     use ratatui::Terminal;
@@ -415,16 +437,17 @@ mod tests {
         (api, tx)
     }
 
-    fn today(json: serde_json::Value) -> Today {
+    pub(crate) fn today(json: serde_json::Value) -> Today {
         serde_json::from_value(json).unwrap()
     }
 
     fn render_home(home: &mut Home) -> String {
+        let palette = &crate::ui::theme::tests::coloured();
         let mut terminal = Terminal::new(TestBackend::new(100, 40)).unwrap();
         terminal
             .draw(|f| {
                 let area = f.area();
-                home.render(f, area);
+                home.render(f, area, palette);
             })
             .unwrap();
         terminal
@@ -436,7 +459,7 @@ mod tests {
             .collect()
     }
 
-    fn full() -> serde_json::Value {
+    pub(crate) fn full() -> serde_json::Value {
         serde_json::json!({
             "date": { "day": "2026-07-06", "weekday": "mon", "week": "2026-W28" },
             "timer": { "running": true, "bound": true,
@@ -719,6 +742,7 @@ mod tests {
 
     #[tokio::test]
     async fn the_lead_band_is_the_header_timer_cell_not_a_second_face() {
+        let palette = &crate::ui::theme::tests::coloured();
         let (api, tx) = deps();
         let mut home = Home::default();
         home.handle(Action::TodayLoaded(Box::new(today(full()))), &api, &tx)
@@ -729,6 +753,7 @@ mod tests {
             live_elapsed(&t.timer, home.loaded_at),
             false,
             false,
+            palette,
         )
         .expect("a running timer has a cell")
         .iter()
@@ -740,6 +765,7 @@ mod tests {
 
     #[tokio::test]
     async fn each_plan_state_wears_its_glyph() {
+        let palette = &crate::ui::theme::tests::coloured();
         let (api, tx) = deps();
         let mut home = Home::default();
         home.handle(
@@ -758,7 +784,9 @@ mod tests {
         )
         .await;
         let mut terminal = Terminal::new(TestBackend::new(100, 40)).unwrap();
-        terminal.draw(|f| home.render(f, f.area())).unwrap();
+        terminal
+            .draw(|f| home.render(f, f.area(), palette))
+            .unwrap();
         let buf = terminal.backend().buffer().clone();
         let rows: Vec<String> = (0..buf.area.height)
             .map(|y| (0..buf.area.width).map(|x| buf[(x, y)].symbol()).collect())

@@ -5,14 +5,15 @@ use std::path::PathBuf;
 use crossterm::event::KeyEvent;
 use jiff::{ToSpan, Zoned};
 use ratatui::layout::Rect;
-use ratatui::text::Line;
 use ratatui::Frame;
 use tokio::sync::mpsc::UnboundedSender;
 
 use crate::api::ApiClient;
 use crate::app::action::Action;
+use crate::app::footer::Keys;
 use crate::queue::{QueueStore, QueuedClient};
-use crate::ui::notify::Level;
+use crate::ui::theme::Palette;
+use cli_ui::Level;
 
 pub mod activities;
 pub mod activity_new;
@@ -104,6 +105,29 @@ pub enum ScreenKind {
     Queue,
 }
 
+impl ScreenKind {
+    pub fn title(self) -> &'static str {
+        match self {
+            Self::Login => "Sign in",
+            Self::Home => "Home",
+            Self::Books => "Books",
+            Self::BookDetail => "Book",
+            Self::ActivityNew => "New activity",
+            Self::Activities => "Activities",
+            Self::Progress => "Progress",
+            Self::Timer => "Timer",
+            Self::Notes => "Notes",
+            Self::Review => "Review",
+            Self::Settings => "Settings · Timer",
+            Self::Audit => "Progress · Segment audit",
+            Self::Week => "Week",
+            Self::Inbox => "Inbox",
+            Self::Connect => "Connect",
+            Self::Queue => "Queue",
+        }
+    }
+}
+
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum ScreenMode {
     Normal,
@@ -175,24 +199,7 @@ impl Screen {
     }
 
     pub fn title(&self) -> &'static str {
-        match self {
-            Self::Login(_) => "Sign in",
-            Self::Home(_) => "Home",
-            Self::Books(_) => "Books",
-            Self::BookDetail(_) => "Book",
-            Self::ActivityNew(_) => "New activity",
-            Self::Activities(_) => "Activities",
-            Self::Progress(_) => "Progress",
-            Self::Timer(_) => "Timer",
-            Self::Notes(_) => "Notes",
-            Self::Review(_) => "Review",
-            Self::Settings(_) => "Settings · Timer",
-            Self::Audit(_) => "Progress · Segment audit",
-            Self::Week(_) => "Week",
-            Self::Inbox(_) => "Inbox",
-            Self::Connect(_) => "Connect",
-            Self::Queue(_) => "Queue",
-        }
+        self.kind().title()
     }
 
     pub fn mode(&self) -> ScreenMode {
@@ -266,87 +273,52 @@ impl Screen {
         }
     }
 
-    pub fn render(&mut self, frame: &mut Frame, area: Rect) {
+    pub fn render(&mut self, frame: &mut Frame, area: Rect, palette: &Palette) {
         match self {
-            Self::Login(s) => s.render(frame, area),
-            Self::Home(s) => s.render(frame, area),
-            Self::Books(s) => s.render(frame, area),
-            Self::BookDetail(s) => s.render(frame, area),
-            Self::ActivityNew(s) => s.render(frame, area),
-            Self::Activities(s) => s.render(frame, area),
-            Self::Progress(s) => s.render(frame, area),
-            Self::Timer(s) => s.render(frame, area),
-            Self::Notes(s) => s.render(frame, area),
-            Self::Review(s) => s.render(frame, area),
-            Self::Settings(s) => s.render(frame, area),
-            Self::Audit(s) => s.render(frame, area),
-            Self::Week(s) => s.render(frame, area),
-            Self::Inbox(s) => s.render(frame, area),
-            Self::Connect(s) => s.render(frame, area),
-            Self::Queue(s) => s.render(frame, area),
+            Self::Login(s) => s.render(frame, area, palette),
+            Self::Home(s) => s.render(frame, area, palette),
+            Self::Books(s) => s.render(frame, area, palette),
+            Self::BookDetail(s) => s.render(frame, area, palette),
+            Self::ActivityNew(s) => s.render(frame, area, palette),
+            Self::Activities(s) => s.render(frame, area, palette),
+            Self::Progress(s) => s.render(frame, area, palette),
+            Self::Timer(s) => s.render(frame, area, palette),
+            Self::Notes(s) => s.render(frame, area, palette),
+            Self::Review(s) => s.render(frame, area, palette),
+            Self::Settings(s) => s.render(frame, area, palette),
+            Self::Audit(s) => s.render(frame, area, palette),
+            Self::Week(s) => s.render(frame, area, palette),
+            Self::Inbox(s) => s.render(frame, area, palette),
+            Self::Connect(s) => s.render(frame, area, palette),
+            Self::Queue(s) => s.render(frame, area, palette),
         }
     }
 
-    pub fn hints(&self, leader: bool, goto: bool, command: Option<&str>) -> Line<'static> {
-        if let Some(buf) = command {
-            return crate::app::command::render_line(buf);
-        }
-        if leader {
-            return crate::ui::widgets::footer_hints(&[
-                ("1", "home"),
-                ("2", "books"),
-                ("3", "progress"),
-                ("t", "timer"),
-                ("a", "+activity"),
-                ("A", "activities"),
-                ("R", "review"),
-                ("n", "notes"),
-                ("c", "+note"),
-                ("s", "save"),
-            ]);
-        }
-        if goto {
-            return crate::ui::widgets::footer_hints(&[
-                ("t", "timer"),
-                ("p", "progress"),
-                ("w", "week"),
-                ("r", "review"),
-                ("i", "inbox"),
-                ("q", "queue"),
-                ("h", "home"),
-                ("b", "books"),
-                ("n", "notes"),
-                ("a", "activities"),
-                ("g", "top"),
-            ]);
-        }
+    /// The keys the screen offers now.
+    pub fn keys(&self) -> Keys {
         match self {
-            Self::Login(s) => s.hints(),
-            Self::Home(_) => crate::ui::widgets::footer_hints(&[
-                ("r", "refresh"),
-                ("a", "+activity"),
-                ("g t", "timer"),
-                ("g p", "progress"),
-                ("g r", "review"),
-                ("i", "inbox"),
-                ("c", "+note"),
-                (":", "cmd"),
-                ("q", "quit"),
-            ]),
-            Self::Books(s) => s.hints(),
-            Self::BookDetail(s) => s.hints(),
-            Self::ActivityNew(s) => s.hints(),
-            Self::Activities(s) => s.hints(),
-            Self::Progress(s) => s.hints(),
-            Self::Timer(s) => s.hints(),
-            Self::Notes(s) => s.hints(),
-            Self::Review(s) => s.hints(),
-            Self::Settings(s) => s.hints(),
-            Self::Audit(s) => s.hints(),
-            Self::Week(s) => s.hints(),
-            Self::Inbox(s) => s.hints(),
-            Self::Connect(s) => s.hints(),
-            Self::Queue(s) => s.hints(),
+            Self::Login(s) => s.keys(),
+            Self::Home(_) => Keys::new()
+                .act("r", "refresh")
+                .act("a", "+activity")
+                .act("i", "inbox")
+                .act("c", "+note")
+                .always(":", "cmd")
+                .always("q", "quit"),
+            Self::Books(s) => s.keys(),
+            Self::BookDetail(s) => s.keys(),
+            Self::ActivityNew(s) => s.keys(),
+            Self::Activities(s) => s.keys(),
+            Self::Progress(s) => s.keys(),
+            Self::Timer(s) => s.keys(),
+            Self::Notes(s) => s.keys(),
+            Self::Review(s) => s.keys(),
+            Self::Settings(s) => s.keys(),
+            Self::Audit(s) => s.keys(),
+            Self::Week(s) => s.keys(),
+            Self::Inbox(s) => s.keys(),
+            Self::Connect(s) => s.keys(),
+            Self::Queue(s) => s.keys(),
         }
     }
 }

@@ -3,8 +3,11 @@
 use crossterm::event::{Event, KeyCode, KeyEventKind, KeyModifiers};
 
 use crate::app::action::{Action, BooksFilter};
+use crate::app::footer::Prefix;
 use crate::app::screens::{Screen, ScreenKind, ScreenMode};
 use crate::app::App;
+
+pub const HELP: &str = "help: j/k move · gg/G top/bottom · g t/g T next/previous view · g c timer · g p/w/r/i go to · / search · : command · <Space> leader · q quit";
 
 pub fn translate(app: &mut App, ev: Event) -> Option<Action> {
     let Event::Key(key) = ev else { return None };
@@ -35,23 +38,17 @@ pub fn translate(app: &mut App, ev: Event) -> Option<Action> {
         return Some(Action::DismissNotification);
     }
 
-    if app.leader_pending {
-        app.leader_pending = false;
-        return leader(key);
-    }
-
-    if app.goto_pending {
-        app.goto_pending = false;
-        return goto(app, key);
+    if let Some(prefix) = app.pending.take() {
+        return prefix.complete(key, &app.current);
     }
 
     match (key.code, key.modifiers) {
         (KeyCode::Char(' '), _) => {
-            app.leader_pending = true;
+            app.pending = Some(Prefix::Leader);
             None
         }
         (KeyCode::Char('g'), KeyModifiers::NONE) => {
-            app.goto_pending = true;
+            app.pending = Some(Prefix::GoTo);
             None
         }
         (KeyCode::Char(':'), _) => {
@@ -66,65 +63,11 @@ pub fn translate(app: &mut App, ev: Event) -> Option<Action> {
             }
         }
         (KeyCode::Char('?'), _) => Some(Action::Notify {
-            level: crate::ui::notify::Level::Info,
-            text: "help: j/k move · gg/G top/bottom · g t/p/r goto · / search · : command · <Space> leader · q quit".into(),
+            level: cli_ui::Level::Info,
+            text: HELP.into(),
         }),
         (KeyCode::Char('r'), KeyModifiers::NONE) => Some(refresh_for(app.current.kind())),
         _ => screen_key(app, key),
-    }
-}
-
-fn leader(key: crossterm::event::KeyEvent) -> Option<Action> {
-    match key.code {
-        KeyCode::Char('1') => Some(Action::Goto(ScreenKind::Home)),
-        KeyCode::Char('2') => Some(Action::Goto(ScreenKind::Books)),
-        KeyCode::Char('3') => Some(Action::Goto(ScreenKind::Progress)),
-        KeyCode::Char('t') => Some(Action::Goto(ScreenKind::Timer)),
-        KeyCode::Char('a') => Some(Action::Goto(ScreenKind::ActivityNew)),
-        KeyCode::Char('A') => Some(Action::Goto(ScreenKind::Activities)),
-        KeyCode::Char('R') => Some(Action::Goto(ScreenKind::Review)),
-        KeyCode::Char('b') => Some(Action::Goto(ScreenKind::Books)),
-        KeyCode::Char('p') => Some(Action::Goto(ScreenKind::Progress)),
-        KeyCode::Char('h') | KeyCode::Char('H') => Some(Action::Goto(ScreenKind::Home)),
-        KeyCode::Char('s') => Some(Action::ActivitySubmit),
-        KeyCode::Char('r') => Some(refresh_for_default()),
-        KeyCode::Char('n') => Some(Action::Goto(ScreenKind::Notes)),
-        KeyCode::Char('c') => Some(Action::CaptureOpen),
-        _ => None,
-    }
-}
-
-fn goto(app: &App, key: crossterm::event::KeyEvent) -> Option<Action> {
-    use ScreenKind::*;
-    match key.code {
-        KeyCode::Char('t') => Some(Action::Goto(Timer)),
-        KeyCode::Char('p') => Some(Action::Goto(Progress)),
-        KeyCode::Char('w') => Some(Action::Goto(Week)),
-        KeyCode::Char('r') => Some(Action::Goto(Review)),
-        KeyCode::Char('i') => Some(Action::Goto(Inbox)),
-        KeyCode::Char('q') => Some(Action::Goto(Queue)),
-        KeyCode::Char('h') => Some(Action::Goto(Home)),
-        KeyCode::Char('b') => Some(Action::Goto(Books)),
-        KeyCode::Char('n') => Some(Action::Goto(Notes)),
-        KeyCode::Char('a') => Some(Action::Goto(Activities)),
-        KeyCode::Char('g') => jump_start_for(app),
-        _ => None,
-    }
-}
-
-fn jump_start_for(app: &App) -> Option<Action> {
-    use crate::app::screens::review::Stage;
-    match app.current.kind() {
-        ScreenKind::Books => Some(Action::BooksJumpStart),
-        ScreenKind::Activities => Some(Action::ActivitiesJumpStart),
-        ScreenKind::Notes => Some(Action::NotesJumpStart),
-        ScreenKind::Review => match &app.current {
-            Screen::Review(s) if matches!(s.stage(), Stage::Browse) => {
-                Some(Action::ReviewBrowseJumpStart)
-            }
-            _ => None,
-        },
-        _ => None,
     }
 }
 
@@ -440,52 +383,17 @@ fn refresh_for(kind: ScreenKind) -> Action {
     }
 }
 
-fn refresh_for_default() -> Action {
-    Action::RefreshHome
-}
-
-#[allow(dead_code)]
-fn _unused(_: &Screen) {}
-
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::api::ApiClient;
-    use crate::config::{Config, Environment};
-    use crate::ui::notify::{Level, Notification};
+    use cli_ui::{Level, Notification};
     use crossterm::event::KeyEvent;
-    use std::time::Instant;
 
     fn app_on(kind: ScreenKind) -> App {
-        let config = Config::for_environment(Environment::Development);
-        let api = ApiClient::with_token(config.api_url.clone(), "tok".into());
-        let (tx, rx) = tokio::sync::mpsc::unbounded_channel();
+        let (mut app, rx) = crate::app::tests::test_app(None);
         Box::leak(Box::new(rx));
-        App {
-            config,
-            api,
-            user: None,
-            current: Screen::new(kind),
-            notification: None,
-            leader_pending: false,
-            goto_pending: false,
-            command_buffer: None,
-            capture: None,
-            should_quit: false,
-            tx,
-            timer: None,
-            timer_base: None,
-            timer_stale: false,
-            timer_last_poll: Instant::now(),
-            queue: None,
-            queued_writes: 0,
-            queue_diverged: false,
-            settings: None,
-            overrun_pinged: None,
-            heartbeat_last: Instant::now(),
-            pending_editor: None,
-            reconnect_words: Vec::new(),
-        }
+        app.current = Screen::new(kind);
+        app
     }
 
     fn press(app: &mut App, code: KeyCode) -> Option<Action> {
@@ -509,7 +417,7 @@ mod tests {
     #[test]
     fn esc_dismisses_a_notification_before_the_screen_sees_it() {
         let mut app = app_on(ScreenKind::Books);
-        app.notification = Some(Notification::new(Level::Info, "saved"));
+        app.show(Notification::new(Level::Info, "saved"));
         assert!(matches!(
             press(&mut app, KeyCode::Esc),
             Some(Action::DismissNotification)
@@ -525,8 +433,8 @@ mod tests {
             Some(Action::Quit)
         ));
         press(&mut app, KeyCode::Char('g'));
-        assert!(
-            !app.goto_pending,
+        assert_eq!(
+            app.pending, None,
             "the global prefix never arms under the overlay"
         );
     }
@@ -535,5 +443,101 @@ mod tests {
     fn r_on_the_queue_inspector_retries_now_instead_of_rereading() {
         assert!(matches!(refresh_for(ScreenKind::Queue), Action::QueueRetry));
         assert!(matches!(refresh_for(ScreenKind::Home), Action::RefreshHome));
+    }
+
+    /// `g`, then `second`, on a screen of `kind`.
+    fn go_to(kind: ScreenKind, second: char) -> Option<Action> {
+        let mut app = app_on(kind);
+        assert!(press(&mut app, KeyCode::Char('g')).is_none());
+        assert_eq!(app.pending, Some(Prefix::GoTo));
+        let done = press(&mut app, KeyCode::Char(second));
+        assert_eq!(app.pending, None, "a second key ends the prefix");
+        done
+    }
+
+    fn lands(action: Option<Action>) -> Option<ScreenKind> {
+        match action {
+            Some(Action::Goto(kind)) => Some(kind),
+            _ => None,
+        }
+    }
+
+    #[test]
+    fn g_t_moves_to_the_next_view_and_wraps_after_the_last() {
+        assert_eq!(lands(go_to(ScreenKind::Home, 't')), Some(ScreenKind::Timer));
+        assert_eq!(lands(go_to(ScreenKind::Timer, 't')), Some(ScreenKind::Week));
+        assert_eq!(
+            lands(go_to(ScreenKind::Activities, 't')),
+            Some(ScreenKind::Home)
+        );
+        assert_eq!(
+            lands(go_to(ScreenKind::BookDetail, 't')),
+            Some(ScreenKind::Notes),
+            "a screen inside a view moves from its parent"
+        );
+    }
+
+    #[test]
+    fn g_capital_t_moves_to_the_previous_view_and_wraps_before_the_first() {
+        assert_eq!(
+            lands(go_to(ScreenKind::Home, 'T')),
+            Some(ScreenKind::Activities)
+        );
+        assert_eq!(lands(go_to(ScreenKind::Week, 'T')), Some(ScreenKind::Timer));
+        assert_eq!(
+            lands(go_to(ScreenKind::Settings, 'T')),
+            Some(ScreenKind::Home)
+        );
+    }
+
+    #[test]
+    fn g_c_goes_to_the_timer() {
+        assert_eq!(
+            lands(go_to(ScreenKind::Books, 'c')),
+            Some(ScreenKind::Timer)
+        );
+    }
+
+    #[test]
+    fn g_g_still_tops_a_list() {
+        assert!(matches!(
+            go_to(ScreenKind::Books, 'g'),
+            Some(Action::BooksJumpStart)
+        ));
+        assert!(matches!(
+            go_to(ScreenKind::Notes, 'g'),
+            Some(Action::NotesJumpStart)
+        ));
+        assert!(go_to(ScreenKind::Home, 'g').is_none(), "inert with no list");
+    }
+
+    #[test]
+    fn space_waits_for_the_leaders_second_key() {
+        let mut app = app_on(ScreenKind::Home);
+        assert!(press(&mut app, KeyCode::Char(' ')).is_none());
+        assert_eq!(app.pending, Some(Prefix::Leader));
+        assert!(matches!(
+            press(&mut app, KeyCode::Char('t')),
+            Some(Action::Goto(ScreenKind::Timer))
+        ));
+        assert_eq!(app.pending, None);
+    }
+
+    #[test]
+    fn esc_cancels_a_waiting_prefix_without_acting() {
+        let mut app = app_on(ScreenKind::Home);
+        press(&mut app, KeyCode::Char('g'));
+        assert!(press(&mut app, KeyCode::Esc).is_none());
+        assert_eq!(app.pending, None);
+    }
+
+    #[test]
+    fn the_help_line_names_the_view_keys_and_the_timers_go_to() {
+        let mut app = app_on(ScreenKind::Home);
+        let Some(Action::Notify { text, .. }) = press(&mut app, KeyCode::Char('?')) else {
+            panic!("? shows the help line");
+        };
+        assert!(text.contains("g t/g T next/previous view"), "{text}");
+        assert!(text.contains("g c timer"), "{text}");
     }
 }

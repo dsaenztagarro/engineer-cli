@@ -14,12 +14,16 @@ use crate::api::{
     TargetCreate, TargetScope,
 };
 use crate::app::action::Action;
+use crate::app::footer::Keys;
 use crate::messages;
 use crate::queue::WriteOutcome;
-use crate::ui::notify::Level;
 use crate::ui::panel::{render_panel_state, PanelFailure, PanelState};
 use crate::ui::picker::{Picker, PickerItem};
-use crate::ui::{layout::bordered, theme, widgets};
+use crate::ui::theme::Palette;
+use crate::ui::widgets;
+use cli_ui::Level;
+use cli_ui::{bordered, Focus};
+use cli_ui::{Styles, Theme};
 
 use super::{notify_seam_error, open_queued, QueuePaths};
 
@@ -249,7 +253,7 @@ impl Progress {
                         spawn_adjust_target(api, tx, self.queue_paths.clone(), id, hours);
                     }
                     (Some(_), _) => {
-                        return Some((Level::Warning, "enter a positive number of hours".into()))
+                        return Some((Level::Warning, "enter a positive number of hours".into()));
                     }
                     _ => {}
                 }
@@ -372,8 +376,8 @@ impl Progress {
         }
     }
 
-    pub fn render(&mut self, frame: &mut Frame, area: Rect) {
-        let block = bordered("Progress · engineer pace");
+    pub fn render(&mut self, frame: &mut Frame, area: Rect, palette: &Palette) {
+        let block = bordered("Progress · engineer pace", Focus::Idle, palette);
 
         let Some(data) = &self.data else {
             let state = if let Some(f) = &self.failure {
@@ -381,30 +385,30 @@ impl Progress {
             } else {
                 PanelState::Loading
             };
-            render_panel_state(frame, area, block, &state);
+            render_panel_state(frame, area, block, &state, palette);
             return;
         };
 
         let mut lines: Vec<Line> = Vec::new();
-        lines.push(week_header(data));
+        lines.push(week_header(data, palette));
         lines.push(Line::from(""));
 
         if data.targets.is_empty() {
             lines.push(Line::from(Span::styled(
                 "No weekly targets yet.",
-                theme::muted(),
+                palette.muted(),
             )));
             lines.push(Line::from(vec![
-                Span::styled("Press ", theme::muted()),
-                Span::styled("n", Style::default().fg(theme::ACCENT)),
+                Span::styled("Press ", palette.muted()),
+                Span::styled("n", Style::default().fg(palette.accent())),
                 Span::styled(
                     " to declare a weekly intent — a promise you keep from the terminal.",
-                    theme::muted(),
+                    palette.muted(),
                 ),
             ]));
             lines.push(Line::from(Span::styled(
                 "or headless: engineer target declare systems --hours 6",
-                theme::muted(),
+                palette.muted(),
             )));
         } else {
             let label_w = data
@@ -416,14 +420,14 @@ impl Progress {
                 .clamp(6, 20);
             for (i, reading) in data.targets.iter().enumerate() {
                 let is_sel = i == self.selected;
-                lines.push(meter_line(reading, label_w, is_sel));
+                lines.push(meter_line(reading, label_w, is_sel, palette));
                 if is_sel {
                     if let Some(buf) = &self.edit {
-                        lines.push(edit_line(reading, buf));
+                        lines.push(edit_line(reading, buf, palette));
                     } else if self.retire_armed == Some(reading.target.id) {
                         lines.push(Line::from(Span::styled(
                             "  retire this target? press x again — history is kept",
-                            Style::default().fg(theme::WARN),
+                            Style::default().fg(palette.notice_warning()),
                         )));
                     }
                 }
@@ -432,22 +436,22 @@ impl Progress {
 
         for desc in &self.provisional {
             lines.push(Line::from(vec![
-                Span::styled("  ◔ ", Style::default().fg(theme::ACCENT)),
+                Span::styled("  ◔ ", Style::default().fg(palette.accent())),
                 Span::raw(desc.clone()),
-                Span::styled("  queued", theme::muted()),
+                Span::styled("  queued", palette.muted()),
             ]));
         }
 
         lines.push(Line::from(""));
-        lines.push(behind_footer(data));
+        lines.push(behind_footer(data, palette));
 
         if !data.targets.is_empty() || !data.kind_mix.is_empty() {
-            lines.push(fold_line(data, self.fold));
+            lines.push(fold_line(data, self.fold, palette));
         }
         if data.totals.thin {
             lines.push(Line::from(Span::styled(
                 "week is thin (< 3 activities) — too sparse to read a trend",
-                theme::muted(),
+                palette.muted(),
             )));
         }
 
@@ -458,47 +462,45 @@ impl Progress {
                 frame,
                 area,
                 "declare a target",
-                Span::styled("loading domains…", theme::muted()),
+                Span::styled("loading domains…", palette.muted()),
+                palette,
             ),
-            Some(Declare::Scope(picker)) => picker.render(frame, area),
+            Some(Declare::Scope(picker)) => picker.render(frame, area, palette),
             Some(Declare::Hours { label, buf, .. }) => declare_overlay(
                 frame,
                 area,
                 "declare a target — hours",
                 Span::from(format!("{label}  →  {buf}█ h/wk   (⏎ declare · Esc back)")),
+                palette,
             ),
             None => {}
         }
     }
 
-    pub fn hints(&self) -> Line<'static> {
+    pub fn keys(&self) -> Keys {
         if let Some(d) = &self.declare {
             return match d {
-                Declare::Scope(_) => Line::from(Span::styled(
-                    "type to filter · ↑/↓ or ^n/^p move · ⏎ pick · Esc cancel",
-                    theme::muted(),
-                )),
-                _ => Line::from(Span::styled(
-                    "enter weekly hours · ⏎ declare · Esc back",
-                    theme::muted(),
-                )),
+                Declare::Scope(_) => Keys::owned()
+                    .motion("^n/^p", "move")
+                    .act("enter", "pick")
+                    .always("esc", "cancel"),
+                _ => Keys::owned().act("enter", "declare").always("esc", "back"),
             };
         }
         if self.edit.is_some() {
-            return widgets::footer_hints(&[("⏎", "save"), ("Esc", "cancel")]);
+            return Keys::owned().act("enter", "save").always("esc", "cancel");
         }
-        widgets::footer_hints(&[
-            ("j/k", "select"),
-            ("n", "new"),
-            ("e", "adjust"),
-            ("x", "retire"),
-            ("⇥", "where it went"),
-            ("[", "prev wk"),
-            ("]", "next wk"),
-            ("t", "this wk"),
-            ("a", "audit"),
-            ("h", "home"),
-        ])
+        Keys::new()
+            .motion("j/k", "select")
+            .act("n", "new")
+            .act("e", "adjust")
+            .act("x", "retire")
+            .act("tab", "where it went")
+            .act("[", "prev wk")
+            .act("]", "next wk")
+            .act("t", "this wk")
+            .act("a", "audit")
+            .act("h", "home")
     }
 }
 
@@ -613,7 +615,13 @@ fn notify_target_write_error(tx: &UnboundedSender<Action>, context: &str, e: Api
     }
 }
 
-fn declare_overlay(frame: &mut Frame, area: Rect, title: &str, body: Span<'static>) {
+fn declare_overlay(
+    frame: &mut Frame,
+    area: Rect,
+    title: &str,
+    body: Span<'static>,
+    palette: &Palette,
+) {
     let width = area.width.saturating_sub(6).clamp(24, 64);
     let rect = Rect {
         x: area.x + area.width.saturating_sub(width) / 2,
@@ -623,12 +631,12 @@ fn declare_overlay(frame: &mut Frame, area: Rect, title: &str, body: Span<'stati
     };
     frame.render_widget(Clear, rect);
     frame.render_widget(
-        Paragraph::new(Line::from(body)).block(bordered(title.to_string())),
+        Paragraph::new(Line::from(body)).block(bordered(title.to_string(), Focus::Idle, palette)),
         rect,
     );
 }
 
-fn week_header(data: &ProgressData) -> Line<'static> {
+fn week_header(data: &ProgressData, palette: &Palette) -> Line<'static> {
     let week = &data.week;
     let day_offset = week.elapsed_days.min(6);
     let weekday = week
@@ -638,22 +646,27 @@ fn week_header(data: &ProgressData) -> Line<'static> {
         .unwrap_or_default();
     let pct = (week.now_fraction * 100.0).round() as i64;
     Line::from(vec![
-        Span::styled(week.id.clone(), theme::header()),
+        Span::styled(week.id.clone(), palette.emphasis()),
         Span::styled(
             format!(" · {weekday} · day {} of 7 · now = {pct}%", day_offset + 1),
-            theme::muted(),
+            palette.muted(),
         ),
     ])
 }
 
-fn meter_line(reading: &ProgressReading, label_w: usize, selected: bool) -> Line<'static> {
+fn meter_line(
+    reading: &ProgressReading,
+    label_w: usize,
+    selected: bool,
+    palette: &Palette,
+) -> Line<'static> {
     let name = reading.target.scope.name().to_lowercase();
     let label = super::pad_or_truncate(&name, label_w);
-    let color = state_color(reading.state);
+    let color = state_color(reading.state, palette);
 
     let marker = if selected { "▌ " } else { "  " };
     let mut spans: Vec<Span<'static>> = vec![
-        Span::styled(marker.to_string(), Style::default().fg(theme::ACCENT)),
+        Span::styled(marker.to_string(), Style::default().fg(palette.accent())),
         Span::raw(format!("{label}  ")),
     ];
     spans.extend(widgets::pace_bar(
@@ -662,6 +675,7 @@ fn meter_line(reading: &ProgressReading, label_w: usize, selected: bool) -> Line
         BAR_WIDTH,
         color,
         reading.state != PaceState::Met,
+        palette,
     ));
 
     let nums = format!(
@@ -672,7 +686,7 @@ fn meter_line(reading: &ProgressReading, label_w: usize, selected: bool) -> Line
     spans.push(Span::raw(format!("  {nums:<8}  ")));
 
     match reading.state {
-        PaceState::Met => spans.push(Span::styled("met", theme::muted())),
+        PaceState::Met => spans.push(Span::styled("met", palette.muted())),
         _ => spans.push(Span::styled(
             format!("{:+.1}h {}", reading.delta_hours(), reading.state.word()),
             Style::default().fg(color),
@@ -681,17 +695,17 @@ fn meter_line(reading: &ProgressReading, label_w: usize, selected: bool) -> Line
     Line::from(spans)
 }
 
-fn edit_line(reading: &ProgressReading, buf: &str) -> Line<'static> {
+fn edit_line(reading: &ProgressReading, buf: &str, palette: &Palette) -> Line<'static> {
     Line::from(vec![
-        Span::styled("  adjust ".to_string(), theme::muted()),
+        Span::styled("  adjust ".to_string(), palette.muted()),
         Span::raw(reading.target.scope.name().to_lowercase()),
-        Span::styled(" → ".to_string(), theme::muted()),
-        Span::styled(format!("{buf}█"), Style::default().fg(theme::ACCENT)),
-        Span::styled(" h/wk  (⏎ save · Esc cancel)".to_string(), theme::muted()),
+        Span::styled(" → ".to_string(), palette.muted()),
+        Span::styled(format!("{buf}█"), Style::default().fg(palette.accent())),
+        Span::styled(" h/wk  (⏎ save · Esc cancel)".to_string(), palette.muted()),
     ])
 }
 
-fn behind_footer(data: &ProgressData) -> Line<'static> {
+fn behind_footer(data: &ProgressData, palette: &Palette) -> Line<'static> {
     let behind: Vec<&ProgressReading> = data
         .targets
         .iter()
@@ -701,7 +715,7 @@ fn behind_footer(data: &ProgressData) -> Line<'static> {
     if behind.is_empty() {
         return Line::from(Span::styled(
             "all targets on pace ✓",
-            Style::default().fg(theme::SUCCESS),
+            Style::default().fg(palette.notice_success()),
         ));
     }
 
@@ -710,19 +724,19 @@ fn behind_footer(data: &ProgressData) -> Line<'static> {
     let worst = behind[0].target.scope.name().to_lowercase();
     Line::from(Span::styled(
         format!("behind {total:.1}h total · largest gap \"{worst}\""),
-        Style::default().fg(theme::WARN),
+        Style::default().fg(palette.notice_warning()),
     ))
 }
 
-fn fold_line(data: &ProgressData, facet: Facet) -> Line<'static> {
+fn fold_line(data: &ProgressData, facet: Facet, palette: &Palette) -> Line<'static> {
     let mut spans = vec![
-        Span::styled("where it went · ", theme::muted()),
-        Span::styled(facet.label(), Style::default().fg(theme::ACCENT)),
+        Span::styled("where it went · ", palette.muted()),
+        Span::styled(facet.label(), Style::default().fg(palette.accent())),
         Span::raw("  "),
     ];
     let body: Span<'static> = match facet {
         Facet::Kind if data.kind_mix.is_empty() => {
-            Span::styled("nothing logged yet", theme::muted())
+            Span::styled("nothing logged yet", palette.muted())
         }
         Facet::Kind => {
             let parts: Vec<String> = data
@@ -730,26 +744,26 @@ fn fold_line(data: &ProgressData, facet: Facet) -> Line<'static> {
                 .iter()
                 .map(|k| format!("{} {:.1}h", k.kind, k.minutes as f64 / 60.0))
                 .collect();
-            Span::styled(parts.join(" · "), theme::muted())
+            Span::styled(parts.join(" · "), palette.muted())
         }
         Facet::Domain => Span::styled(
             "the pace read doesn't roll up by domain yet",
-            theme::muted(),
+            palette.muted(),
         ),
         Facet::Intent => Span::styled(
             "the pace read doesn't roll up by intent yet",
-            theme::muted(),
+            palette.muted(),
         ),
     };
     spans.push(body);
     Line::from(spans)
 }
 
-fn state_color(state: PaceState) -> Color {
+fn state_color(state: PaceState, palette: &Palette) -> Color {
     match state {
-        PaceState::Behind => theme::WARN,
-        PaceState::OnPace => theme::SUCCESS,
-        PaceState::Met => theme::ACCENT,
+        PaceState::Behind => palette.notice_warning(),
+        PaceState::OnPace => palette.notice_success(),
+        PaceState::Met => palette.accent(),
     }
 }
 
@@ -810,7 +824,8 @@ mod tests {
 
     #[test]
     fn week_header_shows_id_weekday_and_now_pct() {
-        let text = spans_text(&week_header(&sample()));
+        let palette = &crate::ui::theme::tests::coloured();
+        let text = spans_text(&week_header(&sample(), palette));
         // 2026-06-29 is a Monday; elapsed_days=4 lands on Friday, day 5 of 7.
         assert!(text.contains("2026-W27"), "{text}");
         assert!(text.contains("fri"), "{text}");
@@ -820,7 +835,8 @@ mod tests {
 
     #[test]
     fn behind_footer_sums_gaps_and_names_worst() {
-        let text = spans_text(&behind_footer(&sample()));
+        let palette = &crate::ui::theme::tests::coloured();
+        let text = spans_text(&behind_footer(&sample(), palette));
         // Only the domain target is behind: |−125min| ≈ 2.1h.
         assert!(text.contains("behind 2.1h total"), "{text}");
         assert!(text.contains("distributed systems"), "{text}");
@@ -867,30 +883,34 @@ mod tests {
 
     #[test]
     fn the_footer_names_the_first_behind_reading_as_the_largest_gap() {
-        let text = spans_text(&behind_footer(&gaps_in_server_order()));
+        let palette = &crate::ui::theme::tests::coloured();
+        let text = spans_text(&behind_footer(&gaps_in_server_order(), palette));
         assert!(text.contains("behind 4.3h total"), "{text}");
         assert!(text.contains("largest gap \"consensus\""), "{text}");
     }
 
     #[test]
     fn the_now_tick_sits_where_an_even_week_would_be() {
+        let palette = &crate::ui::theme::tests::coloured();
         // 257 of 360 expected minutes → the tick in cell 7 of 10; 132 actual
         // minutes fill 4 cells.
-        let text = spans_text(&meter_line(&sample().targets[0], 18, false));
+        let text = spans_text(&meter_line(&sample().targets[0], 18, false, palette));
         assert!(text.contains("████···╎··"), "{text}");
     }
 
     #[test]
     fn a_met_row_draws_its_bar_full_with_no_now_tick() {
-        let text = spans_text(&meter_line(&sample().targets[1], 18, false));
+        let palette = &crate::ui::theme::tests::coloured();
+        let text = spans_text(&meter_line(&sample().targets[1], 18, false, palette));
         assert!(text.contains("██████████"), "{text}");
     }
 
     #[test]
     fn a_closed_week_reads_day_7_of_7() {
+        let palette = &crate::ui::theme::tests::coloured();
         let mut data = sample();
         data.week.elapsed_days = 7;
-        let text = spans_text(&week_header(&data));
+        let text = spans_text(&week_header(&data, palette));
         assert!(text.contains("sun · day 7 of 7"), "{text}");
     }
 
@@ -902,29 +922,32 @@ mod tests {
 
     #[test]
     fn behind_footer_quiet_when_all_on_pace() {
+        let palette = &crate::ui::theme::tests::coloured();
         let mut data = sample();
         data.targets.retain(|r| r.state != PaceState::Behind);
-        assert!(spans_text(&behind_footer(&data)).contains("on pace"));
+        assert!(spans_text(&behind_footer(&data, palette)).contains("on pace"));
     }
 
     #[test]
     fn meter_line_renders_nums_and_state_word() {
+        let palette = &crate::ui::theme::tests::coloured();
         let data = sample();
-        let behind = spans_text(&meter_line(&data.targets[0], 18, false));
+        let behind = spans_text(&meter_line(&data.targets[0], 18, false, palette));
         assert!(behind.contains("distributed sys"), "{behind}");
         assert!(behind.contains("2.2/6h"), "{behind}");
         assert!(behind.contains("behind"), "{behind}");
 
-        let met = spans_text(&meter_line(&data.targets[1], 18, false));
+        let met = spans_text(&meter_line(&data.targets[1], 18, false, palette));
         assert!(met.contains("2.0/2h"), "{met}");
         assert!(met.contains("met"), "{met}");
     }
 
     #[test]
     fn meter_line_marks_the_selected_row() {
+        let palette = &crate::ui::theme::tests::coloured();
         let data = sample();
-        assert!(spans_text(&meter_line(&data.targets[0], 18, true)).starts_with('▌'));
-        assert!(!spans_text(&meter_line(&data.targets[0], 18, false)).starts_with('▌'));
+        assert!(spans_text(&meter_line(&data.targets[0], 18, true, palette)).starts_with('▌'));
+        assert!(!spans_text(&meter_line(&data.targets[0], 18, false, palette)).starts_with('▌'));
     }
 
     #[tokio::test]
@@ -942,23 +965,25 @@ mod tests {
 
     #[test]
     fn fold_line_shows_kind_data_and_absent_domain_intent() {
+        let palette = &crate::ui::theme::tests::coloured();
         let data = sample();
-        let kind = spans_text(&fold_line(&data, Facet::Kind));
+        let kind = spans_text(&fold_line(&data, Facet::Kind, palette));
         assert!(kind.contains("where it went · by kind"), "{kind}");
         assert!(kind.contains("coding 2.0h"), "{kind}");
-        let domain = spans_text(&fold_line(&data, Facet::Domain));
+        let domain = spans_text(&fold_line(&data, Facet::Domain, palette));
         assert!(domain.contains("by domain"), "{domain}");
         assert!(domain.contains("doesn't roll up by domain"), "{domain}");
-        let intent = spans_text(&fold_line(&data, Facet::Intent));
+        let intent = spans_text(&fold_line(&data, Facet::Intent, palette));
         assert!(intent.contains("by intent"), "{intent}");
         assert!(intent.contains("doesn't roll up by intent"), "{intent}");
     }
 
     #[test]
     fn fold_kind_facet_is_calm_when_nothing_logged() {
+        let palette = &crate::ui::theme::tests::coloured();
         let mut data = sample();
         data.kind_mix.clear();
-        let text = spans_text(&fold_line(&data, Facet::Kind));
+        let text = spans_text(&fold_line(&data, Facet::Kind, palette));
         assert!(text.contains("nothing logged yet"), "{text}");
     }
 
@@ -967,7 +992,7 @@ mod tests {
         let mut p = loaded();
         let text = render_text(&mut p);
         assert!(text.contains("where it went"), "the fold renders: {text}");
-        let hint = spans_text(&p.hints());
+        let hint = p.keys().text();
         assert!(
             hint.contains("where it went"),
             "footer advertises it: {hint}"
@@ -1017,10 +1042,11 @@ mod tests {
     }
 
     fn render_text(p: &mut Progress) -> String {
+        let palette = &crate::ui::theme::tests::coloured();
         use ratatui::backend::TestBackend;
         use ratatui::Terminal;
         let mut terminal = Terminal::new(TestBackend::new(96, 24)).unwrap();
-        terminal.draw(|f| p.render(f, f.area())).unwrap();
+        terminal.draw(|f| p.render(f, f.area(), palette)).unwrap();
         terminal
             .backend()
             .buffer()

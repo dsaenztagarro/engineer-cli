@@ -7,11 +7,15 @@ use tokio::sync::mpsc::UnboundedSender;
 
 use crate::api::{ApiClient, Book, BookChapter, BookStatus, BookUpdate};
 use crate::app::action::Action;
+use crate::app::footer::Keys;
 use crate::messages;
 use crate::queue::WriteOutcome;
-use crate::ui::notify::Level;
 use crate::ui::panel::{render_panel_state, PanelFailure, PanelState};
-use crate::ui::{layout::bordered, theme, widgets};
+use crate::ui::theme::Palette;
+use crate::ui::widgets;
+use cli_ui::Level;
+use cli_ui::Styles;
+use cli_ui::{bordered, Focus};
 
 use super::{notify_seam_error, open_queued, QueuePaths};
 
@@ -218,35 +222,35 @@ impl BookDetail {
         self.state.select(Some(next as usize));
     }
 
-    pub fn render(&mut self, frame: &mut Frame, area: Rect) {
+    pub fn render(&mut self, frame: &mut Frame, area: Rect, palette: &Palette) {
         let chunks = Layout::default()
             .direction(Direction::Vertical)
             .constraints([Constraint::Length(5), Constraint::Min(0)])
             .split(area);
 
         let Some(book) = self.book.clone() else {
-            let block = bordered("Book");
+            let block = bordered("Book", Focus::Idle, palette);
             let state = if let Some(f) = &self.chapters_failure {
                 PanelState::Failed(f.clone())
             } else {
                 PanelState::Loading
             };
-            render_panel_state(frame, area, block, &state);
+            render_panel_state(frame, area, block, &state, palette);
             return;
         };
 
         let pct = book.progress_percent.unwrap_or(0.0);
         let mut header_lines = vec![
             Line::from(vec![
-                widgets::status_pill(book.status),
+                widgets::status_pill(book.status, palette),
                 Span::raw("  "),
-                Span::styled(book.title.clone(), theme::header()),
+                Span::styled(book.title.clone(), palette.emphasis()),
                 Span::styled(
                     format!("  · {}", book.author.clone().unwrap_or_default()),
-                    theme::muted(),
+                    palette.muted(),
                 ),
             ]),
-            widgets::progress_bar(pct, 40),
+            widgets::progress_bar(pct, 40, palette),
         ];
         if let Some(p) = book.current_page {
             header_lines.push(Line::from(Span::styled(
@@ -257,17 +261,20 @@ impl BookDetail {
                         .map(|t| format!(" / {t}"))
                         .unwrap_or_default()
                 ),
-                theme::muted(),
+                palette.muted(),
             )));
         }
         if let Some(buf) = &self.edit_page {
             header_lines.push(Line::from(vec![
-                Span::styled("set page → ", theme::focused()),
+                Span::styled("set page → ", palette.emphasis()),
                 Span::raw(buf.clone()),
-                Span::styled("█", theme::muted()),
+                Span::styled("█", palette.muted()),
             ]));
         }
-        frame.render_widget(Paragraph::new(header_lines).block(bordered(" ")), chunks[0]);
+        frame.render_widget(
+            Paragraph::new(header_lines).block(bordered(" ", Focus::Idle, palette)),
+            chunks[0],
+        );
 
         let cur_id = book.current_chapter_id;
         let items: Vec<ListItem> = self
@@ -283,7 +290,7 @@ impl BookDetail {
                 };
                 let is_current = Some(c.id) == cur_id;
                 let style = if is_current {
-                    theme::focused()
+                    palette.emphasis()
                 } else {
                     ratatui::style::Style::default()
                 };
@@ -291,31 +298,35 @@ impl BookDetail {
                     Span::styled(
                         format!(" [{}] ", mark),
                         if c.done {
-                            theme::focused()
+                            palette.emphasis()
                         } else {
-                            theme::muted()
+                            palette.muted()
                         },
                     ),
-                    Span::styled(format!("{:>3}.  ", c.number), theme::muted()),
+                    Span::styled(format!("{:>3}.  ", c.number), palette.muted()),
                     Span::styled(c.title.clone(), style),
                 ]))
             })
             .collect();
         let list = List::new(items)
-            .block(bordered(format!("Chapters · {}", self.chapters.len())))
-            .highlight_style(theme::selection())
+            .block(bordered(
+                format!("Chapters · {}", self.chapters.len()),
+                Focus::Idle,
+                palette,
+            ))
+            .highlight_style(palette.selection())
             .highlight_symbol("▌ ");
         frame.render_stateful_widget(list, chunks[1], &mut self.state);
 
         if self.status_picker.is_some() {
-            self.render_status_picker(frame, area);
+            self.render_status_picker(frame, area, palette);
         }
     }
 
-    fn render_status_picker(&mut self, frame: &mut Frame, area: Rect) {
+    fn render_status_picker(&mut self, frame: &mut Frame, area: Rect, palette: &Palette) {
         let modal = centered(area, 34, STATUSES.len() as u16 + 2);
         frame.render_widget(Clear, modal);
-        let block = bordered("Status");
+        let block = bordered("Status", Focus::Idle, palette);
         let inner = block.inner(modal);
         frame.render_widget(block, modal);
 
@@ -323,40 +334,39 @@ impl BookDetail {
             .iter()
             .map(|&s| {
                 ListItem::new(Line::from(vec![
-                    Span::styled(format!(" {} ", mnemonic(s)), theme::muted()),
-                    widgets::status_pill(s),
-                    Span::styled(format!("  {}", s.label()), theme::muted()),
+                    Span::styled(format!(" {} ", mnemonic(s)), palette.muted()),
+                    widgets::status_pill(s, palette),
+                    Span::styled(format!("  {}", s.label()), palette.muted()),
                 ]))
             })
             .collect();
         let list = List::new(items)
-            .highlight_style(theme::selection())
+            .highlight_style(palette.selection())
             .highlight_symbol("▌ ");
         if let Some(state) = self.status_picker.as_mut() {
             frame.render_stateful_widget(list, inner, state);
         }
     }
 
-    pub fn hints(&self) -> Line<'static> {
+    pub fn keys(&self) -> Keys {
         if self.status_picker.is_some() {
-            return Line::from(Span::styled(
-                "status · j/k or r/c/u/h/a pick · ↵ set · Esc cancel",
-                theme::muted(),
-            ));
+            return Keys::owned()
+                .motion("j/k", "move")
+                .act("r/c/u/h/a", "pick")
+                .act("enter", "set")
+                .always("esc", "cancel");
         }
         if self.edit_page.is_some() {
-            return Line::from(Span::styled(
-                "page · digits + Enter · Esc cancel",
-                theme::muted(),
-            ));
+            return Keys::owned()
+                .act("0-9", "page")
+                .act("enter", "set")
+                .always("esc", "cancel");
         }
-        widgets::footer_hints(&[
-            ("j/k", "chapter"),
-            ("⎵", "done & next"),
-            ("p", "page"),
-            ("s", "status"),
-            ("h", "back"),
-        ])
+        Keys::new()
+            .motion("j/k", "chapter")
+            .act("p", "page")
+            .act("s", "status")
+            .act("h", "back")
     }
 }
 
@@ -483,11 +493,12 @@ mod tests {
     }
 
     fn render_to_string(s: &mut BookDetail) -> String {
+        let palette = &crate::ui::theme::tests::coloured();
         let mut terminal = Terminal::new(TestBackend::new(80, 24)).unwrap();
         terminal
             .draw(|f| {
                 let area = f.area();
-                s.render(f, area);
+                s.render(f, area, palette);
             })
             .unwrap();
         terminal

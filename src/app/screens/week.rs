@@ -15,11 +15,15 @@ use crate::api::{
     ActivityCreate, ApiClient, ApiError, PlanItem, PlanState, Timer, Week as WeekData,
 };
 use crate::app::action::Action;
+use crate::app::footer::Keys;
 use crate::messages;
 use crate::queue::WriteOutcome;
-use crate::ui::notify::Level;
 use crate::ui::panel::{render_panel_state, PanelFailure, PanelState};
-use crate::ui::{layout::bordered, theme, widgets};
+use crate::ui::theme::Palette;
+use crate::ui::widgets;
+use cli_ui::Level;
+use cli_ui::{bordered, Focus};
+use cli_ui::{Styles, Theme};
 
 use super::{notify_seam_error, open_queued, QueuePaths};
 
@@ -347,8 +351,8 @@ impl Week {
         self.data.as_ref().map_or(0, |d| d.items().count())
     }
 
-    pub fn render(&mut self, frame: &mut Frame, area: Rect) {
-        let block = bordered("Week · planned vs done");
+    pub fn render(&mut self, frame: &mut Frame, area: Rect, palette: &Palette) {
+        let block = bordered("Week · planned vs done", Focus::Idle, palette);
 
         let Some(data) = &self.data else {
             let state = if let Some(f) = &self.failure {
@@ -356,20 +360,20 @@ impl Week {
             } else {
                 PanelState::Loading
             };
-            render_panel_state(frame, area, block, &state);
+            render_panel_state(frame, area, block, &state, palette);
             return;
         };
 
         let items: Vec<&PlanItem> = data.items().collect();
-        let mut lines: Vec<Line> = vec![week_header(data), Line::from("")];
+        let mut lines: Vec<Line> = vec![week_header(data, palette), Line::from("")];
 
         if let Some(input) = &self.input {
-            lines.push(input_line(input, data));
+            lines.push(input_line(input, data, palette));
             lines.push(Line::from(""));
         }
 
         if items.is_empty() && self.provisional.is_empty() {
-            lines.extend(empty_lines());
+            lines.extend(empty_lines(palette));
         } else {
             let title_w = items
                 .iter()
@@ -384,6 +388,7 @@ impl Week {
                     title_w,
                     i == self.selected,
                     self.is_live(item.id),
+                    palette,
                 ));
             }
             for (j, title) in self.provisional.iter().enumerate() {
@@ -391,43 +396,43 @@ impl Week {
                     title,
                     title_w,
                     self.selected == items.len() + j,
+                    palette,
                 ));
             }
             if self.drop_armed.is_some() {
                 lines.push(Line::from(Span::styled(
                     "  drop this intent? press d again — archived, not deleted",
-                    Style::default().fg(theme::WARN),
+                    Style::default().fg(palette.notice_warning()),
                 )));
             }
             lines.push(Line::from(""));
-            lines.push(summary_line(data));
+            lines.push(summary_line(data, palette));
         }
 
-        lines.extend(retro_lines(data, self.provisional_note.as_deref()));
+        lines.extend(retro_lines(data, self.provisional_note.as_deref(), palette));
 
         frame.render_widget(Paragraph::new(lines).block(block), area);
     }
 
-    pub fn hints(&self) -> Line<'static> {
+    pub fn keys(&self) -> Keys {
         if let Some(input) = &self.input {
             let verb = match input {
                 Input::Add { .. } => "declare",
                 Input::Edit { .. } => "save",
             };
-            return widgets::footer_hints(&[("⏎", verb), ("Esc", "cancel")]);
+            return Keys::owned().act("enter", verb).always("esc", "cancel");
         }
-        widgets::footer_hints(&[
-            ("j/k", "select"),
-            ("s", "start"),
-            ("a", "add"),
-            ("e", "adjust"),
-            ("d", "drop"),
-            ("i", "reflect"),
-            ("[", "prev wk"),
-            ("]", "next wk"),
-            ("t", "this wk"),
-            ("h", "home"),
-        ])
+        Keys::new()
+            .motion("j/k", "select")
+            .act("s", "start")
+            .act("a", "add")
+            .act("e", "adjust")
+            .act("d", "drop")
+            .act("i", "reflect")
+            .act("[", "prev wk")
+            .act("]", "next wk")
+            .act("t", "this wk")
+            .act("h", "home")
     }
 }
 
@@ -598,7 +603,7 @@ fn spawn_reflect(
     });
 }
 
-fn input_line(input: &Input, data: &WeekData) -> Line<'static> {
+fn input_line(input: &Input, data: &WeekData, palette: &Palette) -> Line<'static> {
     let label = match input {
         Input::Add { .. } => format!("Add intent · {}", data.week.id),
         Input::Edit { .. } => "Adjust intent".to_string(),
@@ -606,26 +611,33 @@ fn input_line(input: &Input, data: &WeekData) -> Line<'static> {
     Line::from(vec![
         Span::styled(
             " INSERT ",
-            Style::default().fg(theme::INK_ON_FILL).bg(theme::ACCENT),
+            Style::default()
+                .fg(palette.text_inverse())
+                .bg(palette.accent()),
         ),
-        Span::styled(format!(" {label}  "), theme::muted()),
+        Span::styled(format!(" {label}  "), palette.muted()),
         Span::raw(input.buf().to_string()),
-        Span::styled("█", Style::default().fg(theme::ACCENT)),
+        Span::styled("█", Style::default().fg(palette.accent())),
     ])
 }
 
-fn provisional_row(title: &str, title_w: usize, selected: bool) -> Line<'static> {
+fn provisional_row(
+    title: &str,
+    title_w: usize,
+    selected: bool,
+    palette: &Palette,
+) -> Line<'static> {
     let marker = if selected { "▌ " } else { "  " };
     Line::from(vec![
-        Span::styled(marker, Style::default().fg(theme::ACCENT)),
-        Span::styled("◔ ", Style::default().fg(theme::ACCENT)),
+        Span::styled(marker, Style::default().fg(palette.accent())),
+        Span::styled("◔ ", Style::default().fg(palette.accent())),
         Span::raw(format!("{}  ", super::pad_or_truncate(title, title_w))),
-        Span::styled("queued", theme::muted()),
+        Span::styled("queued", palette.muted()),
     ])
 }
 
-fn week_header(data: &WeekData) -> Line<'static> {
-    let mut spans = vec![Span::styled(data.week.id.clone(), theme::header())];
+fn week_header(data: &WeekData, palette: &Palette) -> Line<'static> {
+    let mut spans = vec![Span::styled(data.week.id.clone(), palette.emphasis())];
     if let Some(monday) = data.week.monday {
         let idx = elapsed_index(monday, Zoned::now().date());
         let weekday = monday
@@ -634,7 +646,7 @@ fn week_header(data: &WeekData) -> Line<'static> {
             .unwrap_or_default();
         spans.push(Span::styled(
             format!(" · {weekday} · day {} of 7", idx + 1),
-            theme::muted(),
+            palette.muted(),
         ));
     }
     Line::from(spans)
@@ -653,12 +665,18 @@ fn elapsed_index(monday: Date, today: Date) -> u32 {
     idx
 }
 
-fn plan_row(item: &PlanItem, title_w: usize, selected: bool, live: bool) -> Line<'static> {
+fn plan_row(
+    item: &PlanItem,
+    title_w: usize,
+    selected: bool,
+    live: bool,
+    palette: &Palette,
+) -> Line<'static> {
     let state = item.retro_state();
     let color = if live {
-        theme::SUCCESS
+        palette.notice_success()
     } else {
-        state_color(state)
+        state_color(state, palette)
     };
     let logged = item.logged_minutes.unwrap_or(0);
     let planned = item.size_minutes.unwrap_or(0);
@@ -671,24 +689,30 @@ fn plan_row(item: &PlanItem, title_w: usize, selected: bool, live: bool) -> Line
     };
 
     let (marker, marker_color) = if live {
-        ("● ", theme::SUCCESS)
+        ("● ", palette.notice_success())
     } else if selected {
-        ("▌ ", theme::ACCENT)
+        ("▌ ", palette.accent())
     } else {
-        ("  ", theme::ACCENT)
+        ("  ", palette.accent())
     };
     let kind = item.kind.as_deref().unwrap_or("");
     let mut spans: Vec<Span<'static>> = vec![
         Span::styled(marker.to_string(), Style::default().fg(marker_color)),
-        Span::styled(super::pad_or_truncate(kind, 8), theme::muted()),
+        Span::styled(super::pad_or_truncate(kind, 8), palette.muted()),
         Span::raw(format!(
             " {}  ",
             super::pad_or_truncate(&item.title, title_w)
         )),
     ];
-    spans.extend(widgets::pace_bar(fraction, 0.0, BAR_WIDTH, color, false));
+    spans.extend(widgets::pace_bar(
+        fraction, 0.0, BAR_WIDTH, color, false, palette,
+    ));
     spans.push(Span::raw("  "));
-    spans.push(if live { live_pill() } else { plan_pill(state) });
+    spans.push(if live {
+        live_pill(palette)
+    } else {
+        plan_pill(state, palette)
+    });
     spans.push(Span::raw(format!(
         "  {} / {}",
         fmt_hm(logged),
@@ -699,33 +723,35 @@ fn plan_row(item: &PlanItem, title_w: usize, selected: bool, live: bool) -> Line
 
 /// The client's running clock — distinct from the server-derived
 /// `PlanState::Live`.
-fn live_pill() -> Span<'static> {
+fn live_pill(palette: &Palette) -> Span<'static> {
     Span::styled(
         " live ",
-        Style::default().fg(theme::INK_ON_FILL).bg(theme::SUCCESS),
+        Style::default()
+            .fg(palette.text_inverse())
+            .bg(palette.notice_success()),
     )
 }
 
-fn plan_pill(state: PlanState) -> Span<'static> {
+fn plan_pill(state: PlanState, palette: &Palette) -> Span<'static> {
     let (label, bg) = match state {
-        PlanState::Done => (" done ", theme::SUCCESS),
-        PlanState::Live => (" live ", theme::ACCENT),
-        PlanState::Hold => (" hold ", theme::WARN),
-        PlanState::Untouched => (" untouched ", theme::MUTED),
+        PlanState::Done => (" done ", palette.notice_success()),
+        PlanState::Live => (" live ", palette.accent()),
+        PlanState::Hold => (" hold ", palette.notice_warning()),
+        PlanState::Untouched => (" untouched ", palette.text_secondary()),
     };
-    Span::styled(label, Style::default().fg(theme::INK_ON_FILL).bg(bg))
+    Span::styled(label, Style::default().fg(palette.text_inverse()).bg(bg))
 }
 
-fn state_color(state: PlanState) -> Color {
+fn state_color(state: PlanState, palette: &Palette) -> Color {
     match state {
-        PlanState::Done => theme::SUCCESS,
-        PlanState::Live => theme::ACCENT,
-        PlanState::Hold => theme::WARN,
-        PlanState::Untouched => theme::MUTED,
+        PlanState::Done => palette.notice_success(),
+        PlanState::Live => palette.accent(),
+        PlanState::Hold => palette.notice_warning(),
+        PlanState::Untouched => palette.text_secondary(),
     }
 }
 
-fn summary_line(data: &WeekData) -> Line<'static> {
+fn summary_line(data: &WeekData, palette: &Palette) -> Line<'static> {
     let pvd = &data.planned_vs_done;
     Line::from(Span::styled(
         format!(
@@ -734,11 +760,15 @@ fn summary_line(data: &WeekData) -> Line<'static> {
             pvd.done,
             pvd.logged_minutes as f64 / 60.0
         ),
-        theme::muted(),
+        palette.muted(),
     ))
 }
 
-fn retro_lines(data: &WeekData, provisional: Option<&str>) -> Vec<Line<'static>> {
+fn retro_lines(
+    data: &WeekData,
+    provisional: Option<&str>,
+    palette: &Palette,
+) -> Vec<Line<'static>> {
     let (body, queued) = match provisional {
         Some(p) => (p.trim(), true),
         None => (data.note.body.trim(), false),
@@ -746,21 +776,21 @@ fn retro_lines(data: &WeekData, provisional: Option<&str>) -> Vec<Line<'static>>
 
     let mut header = vec![Span::styled(
         "reflection · this week's note",
-        theme::muted(),
+        palette.muted(),
     )];
     if queued && !body.is_empty() {
         header.push(Span::styled(
             "  ◔ queued",
-            Style::default().fg(theme::ACCENT),
+            Style::default().fg(palette.accent()),
         ));
     }
     let mut lines = vec![Line::from(""), Line::from(header)];
 
     if body.is_empty() {
         lines.push(Line::from(vec![
-            Span::styled("No reflection yet. ", theme::muted()),
-            Span::styled("i", Style::default().fg(theme::ACCENT)),
-            Span::styled(" to write why in $EDITOR.", theme::muted()),
+            Span::styled("No reflection yet. ", palette.muted()),
+            Span::styled("i", Style::default().fg(palette.accent())),
+            Span::styled(" to write why in $EDITOR.", palette.muted()),
         ]));
     } else {
         for line in body.lines() {
@@ -770,18 +800,18 @@ fn retro_lines(data: &WeekData, provisional: Option<&str>) -> Vec<Line<'static>>
     lines
 }
 
-fn empty_lines() -> Vec<Line<'static>> {
+fn empty_lines(palette: &Palette) -> Vec<Line<'static>> {
     vec![
         Line::from(Span::styled(
             "Nothing declared for this week yet.",
-            theme::muted(),
+            palette.muted(),
         )),
         Line::from(vec![
-            Span::styled("Say what it's for — ", theme::muted()),
-            Span::styled("`a`", Style::default().fg(theme::ACCENT)),
-            Span::styled(" to add an intent, or ", theme::muted()),
-            Span::styled("`engineer plan add`", theme::muted()),
-            Span::styled(" from the shell.", theme::muted()),
+            Span::styled("Say what it's for — ", palette.muted()),
+            Span::styled("`a`", Style::default().fg(palette.accent())),
+            Span::styled(" to add an intent, or ", palette.muted()),
+            Span::styled("`engineer plan add`", palette.muted()),
+            Span::styled(" from the shell.", palette.muted()),
         ]),
     ]
 }
@@ -876,10 +906,11 @@ mod tests {
     }
 
     fn render_text(w: &mut Week) -> String {
+        let palette = &crate::ui::theme::tests::coloured();
         use ratatui::backend::TestBackend;
         use ratatui::Terminal;
         let mut terminal = Terminal::new(TestBackend::new(90, 24)).unwrap();
-        terminal.draw(|f| w.render(f, f.area())).unwrap();
+        terminal.draw(|f| w.render(f, f.area(), palette)).unwrap();
         terminal
             .backend()
             .buffer()
@@ -890,7 +921,7 @@ mod tests {
     }
 
     fn hints_text(w: &Week) -> String {
-        w.hints().spans.iter().map(|s| s.content.as_ref()).collect()
+        w.keys().text()
     }
 
     /// Poll the reducer's action channel until `pred` matches (or ~1s elapses) —
@@ -931,7 +962,8 @@ mod tests {
 
     #[test]
     fn week_header_shows_id_and_the_day_frame() {
-        let text = spans_text(&week_header(&sample()));
+        let palette = &crate::ui::theme::tests::coloured();
+        let text = spans_text(&week_header(&sample(), palette));
         assert!(text.contains("2026-W29"), "{text}");
         assert!(text.contains("day "), "{text}");
         assert!(text.contains(" of 7"), "{text}");
@@ -939,43 +971,47 @@ mod tests {
 
     #[test]
     fn a_week_without_a_monday_shows_the_bare_id() {
+        let palette = &crate::ui::theme::tests::coloured();
         let mut data = sample();
         data.week.monday = None;
-        assert_eq!(spans_text(&week_header(&data)), "2026-W29");
+        assert_eq!(spans_text(&week_header(&data, palette)), "2026-W29");
     }
 
     #[test]
     fn plan_row_renders_pill_and_logged_vs_planned() {
+        let palette = &crate::ui::theme::tests::coloured();
         let data = sample();
         let items: Vec<&PlanItem> = data.items().collect();
 
-        let done = spans_text(&plan_row(items[0], 24, false, false));
+        let done = spans_text(&plan_row(items[0], 24, false, false, palette));
         assert!(done.contains("SICP"), "{done}");
         assert!(done.contains("done"), "{done}");
         assert!(done.contains("3h10 / 3h"), "{done}");
 
-        let hold = spans_text(&plan_row(items[1], 24, false, false));
+        let hold = spans_text(&plan_row(items[1], 24, false, false, palette));
         assert!(hold.contains("hold"), "{hold}");
         assert!(hold.contains("1h55 / 3h"), "{hold}");
 
-        let untouched = spans_text(&plan_row(items[2], 24, false, false));
+        let untouched = spans_text(&plan_row(items[2], 24, false, false, palette));
         assert!(untouched.contains("untouched"), "{untouched}");
         assert!(untouched.contains("0 / 1h"), "{untouched}");
     }
 
     #[test]
     fn plan_row_marks_the_selected_row() {
+        let palette = &crate::ui::theme::tests::coloured();
         let data = sample();
         let item = data.items().next().unwrap();
-        assert!(spans_text(&plan_row(item, 24, true, false)).starts_with('▌'));
-        assert!(!spans_text(&plan_row(item, 24, false, false)).starts_with('▌'));
+        assert!(spans_text(&plan_row(item, 24, true, false, palette)).starts_with('▌'));
+        assert!(!spans_text(&plan_row(item, 24, false, false, palette)).starts_with('▌'));
     }
 
     #[test]
     fn plan_row_marks_the_running_row_live() {
+        let palette = &crate::ui::theme::tests::coloured();
         let data = sample();
         let item = data.items().next().unwrap();
-        let text = spans_text(&plan_row(item, 24, true, true));
+        let text = spans_text(&plan_row(item, 24, true, true, palette));
         assert!(
             text.starts_with('●'),
             "the live marker wins the column: {text}"
@@ -989,27 +1025,30 @@ mod tests {
 
     #[test]
     fn summary_line_reads_planned_done_logged() {
+        let palette = &crate::ui::theme::tests::coloured();
         assert_eq!(
-            spans_text(&summary_line(&sample())),
+            spans_text(&summary_line(&sample(), palette)),
             "planned 3 · done 1 · 5.1h logged"
         );
     }
 
     #[test]
     fn unplanned_time_still_counts_in_the_logged_summary() {
+        let palette = &crate::ui::theme::tests::coloured();
         // The plan rows log 305 minutes between them; the server's week total
         // also carries 95 unplanned minutes that belong to no plan item.
         let mut data = sample();
         data.planned_vs_done.logged_minutes = 400;
         assert_eq!(
-            spans_text(&summary_line(&data)),
+            spans_text(&summary_line(&data, palette)),
             "planned 3 · done 1 · 6.7h logged",
             "the summary reads every segment of the week, planned or not"
         );
     }
 
     fn retro_text(data: &WeekData, provisional: Option<&str>) -> String {
-        retro_lines(data, provisional)
+        let palette = &crate::ui::theme::tests::coloured();
+        retro_lines(data, provisional, palette)
             .iter()
             .map(spans_text)
             .collect::<Vec<_>>()
@@ -1044,7 +1083,8 @@ mod tests {
 
     #[test]
     fn nothing_declared_points_at_a_first_then_plan_add() {
-        let text: String = empty_lines()
+        let palette = &crate::ui::theme::tests::coloured();
+        let text: String = empty_lines(palette)
             .iter()
             .map(|l| spans_text(l))
             .collect::<Vec<_>>()
@@ -1184,6 +1224,7 @@ mod tests {
 
     #[tokio::test]
     async fn an_empty_week_is_an_invitation_not_a_blank() {
+        let palette = &crate::ui::theme::tests::coloured();
         use ratatui::backend::TestBackend;
         use ratatui::Terminal;
         let mut w = Week {
@@ -1191,7 +1232,7 @@ mod tests {
             ..Default::default()
         };
         let mut terminal = Terminal::new(TestBackend::new(90, 16)).unwrap();
-        terminal.draw(|f| w.render(f, f.area())).unwrap();
+        terminal.draw(|f| w.render(f, f.area(), palette)).unwrap();
         let text: String = terminal
             .backend()
             .buffer()
@@ -1206,11 +1247,12 @@ mod tests {
 
     #[tokio::test]
     async fn loaded_week_renders_rows_and_the_summary() {
+        let palette = &crate::ui::theme::tests::coloured();
         use ratatui::backend::TestBackend;
         use ratatui::Terminal;
         let mut w = loaded();
         let mut terminal = Terminal::new(TestBackend::new(90, 16)).unwrap();
-        terminal.draw(|f| w.render(f, f.area())).unwrap();
+        terminal.draw(|f| w.render(f, f.area(), palette)).unwrap();
         let text: String = terminal
             .backend()
             .buffer()

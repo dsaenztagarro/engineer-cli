@@ -19,17 +19,21 @@ use crate::auth::TokenProvider;
 use crate::config::Config;
 use crate::editor::EditorOutcome;
 use crate::queue::{QueueStore, QueuedClient};
-use crate::ui::notify::{Level, Notification};
+use crate::ui::theme::Palette;
+use cli_ui::{Level, Notification, Styles, Theme};
 
 mod action;
 mod capture;
 pub mod command;
 mod event;
+pub mod footer;
 pub mod screens;
+pub mod views;
 
 pub use action::Action;
 
 use capture::QuickCapture;
+use footer::Prefix;
 use screens::{Screen, ScreenKind};
 
 const TICK: Duration = Duration::from_millis(250);
@@ -56,9 +60,13 @@ pub struct App {
     pub api: ApiClient,
     pub user: Option<String>,
     pub current: Screen,
+    /// The one decision every painter on the screen draws from.
+    pub palette: Palette,
     pub notification: Option<Notification>,
-    pub leader_pending: bool,
-    pub goto_pending: bool,
+    /// When the notification went up; it leaves once its level's time is out.
+    pub notification_since: tokio::time::Instant,
+    /// A prefix pressed and waiting for its second key.
+    pub pending: Option<Prefix>,
     pub command_buffer: Option<String>,
     pub capture: Option<QuickCapture>,
     pub should_quit: bool,
@@ -102,14 +110,16 @@ async fn run_loop(
         ScreenKind::Login
     };
 
+    let palette = Palette::screen(config.ui.glyphs);
     let mut app = App {
         config,
         api: api.clone(),
         user: None,
         current: Screen::new(start),
+        palette,
         notification: None,
-        leader_pending: false,
-        goto_pending: false,
+        notification_since: tokio::time::Instant::now(),
+        pending: None,
         command_buffer: None,
         capture: None,
         should_quit: false,
@@ -298,7 +308,12 @@ impl App {
     }
 
     pub fn notify(&mut self, level: Level, text: impl Into<String>) {
-        self.notification = Some(Notification::new(level, text));
+        self.show(Notification::new(level, text));
+    }
+
+    pub fn show(&mut self, notification: Notification) {
+        self.notification = Some(notification);
+        self.notification_since = tokio::time::Instant::now();
     }
 
     pub async fn handle(&mut self, action: Action) {
@@ -620,29 +635,41 @@ impl App {
     }
 
     pub fn render(&mut self, frame: &mut ratatui::Frame) {
-        use crate::ui::layout::{render_chrome, Chrome};
-
+        let cols = usize::from(frame.area().width);
+        let palette = self.palette;
         let host = self.config.identity_url.host_str().unwrap_or("identity");
-        let hints = match self.capture.as_ref() {
-            Some(cap) => cap.hints(),
-            None => self.current.hints(
-                self.leader_pending,
-                self.goto_pending,
-                self.command_buffer.as_deref(),
-            ),
-        };
-        let chrome = Chrome {
-            user: self.user.as_deref(),
-            identity_host: host,
-            screen_title: self.current.title(),
-            timer: self.timer_cell_spans(frame.area().width < 70),
+        let context = format!(
+            "{} @ {host}",
+            self.user.as_deref().unwrap_or("not signed in")
+        );
+        let chrome = cli_ui::Chrome {
+            brand: "engineer",
+            title: self.current.title(),
+            context: Some(&context),
+            trailing: self.timer_cell_spans(frame.area().width < 70),
+            views: views::row(self.current.kind(), cols, &palette),
             notification: self.notification.as_ref(),
-            hints,
+            hints: self.footer(cols),
         };
-        let body = render_chrome(frame, frame.area(), chrome);
-        self.current.render(frame, body);
+        let body = cli_ui::render_chrome(frame, frame.area(), chrome, &palette);
+        self.current.render(frame, body, &palette);
         if let Some(cap) = self.capture.as_mut() {
-            cap.render(frame, body);
+            cap.render(frame, body, &palette);
+        }
+    }
+
+    /// The footer row: the command line while it is open, then the capture
+    /// overlay's keys, then a waiting prefix, then the screen's own keys.
+    fn footer(&self, cols: usize) -> ratatui::text::Line<'static> {
+        if let Some(buf) = self.command_buffer.as_deref() {
+            return command::render_line(buf, &self.palette);
+        }
+        if let Some(cap) = self.capture.as_ref() {
+            return footer::offered(&cap.keys(), cols, &self.palette);
+        }
+        match self.pending {
+            Some(prefix) => footer::pending(prefix, &self.current, cols, &self.palette),
+            None => footer::offered(&self.current.keys(), cols, &self.palette),
         }
     }
 
@@ -678,10 +705,11 @@ impl App {
     }
 
     fn expire_stale_notification(&mut self) {
+        let elapsed = self.notification_since.elapsed();
         if self
             .notification
             .as_ref()
-            .is_some_and(Notification::is_expired)
+            .is_some_and(|notification| notification.is_expired(elapsed))
         {
             self.notification = None;
         }
@@ -711,8 +739,8 @@ impl App {
             spans.push(ratatui::text::Span::styled(
                 " diverged ",
                 ratatui::style::Style::default()
-                    .fg(crate::ui::theme::INK_ON_FILL)
-                    .bg(crate::ui::theme::DANGER)
+                    .fg(self.palette.text_inverse())
+                    .bg(self.palette.error())
                     .add_modifier(ratatui::style::Modifier::BOLD),
             ));
         }
@@ -731,14 +759,14 @@ impl App {
             .as_ref()
             .and_then(|s| screens::timer::offer_for(t, s, jiff::Timestamp::now()))
             .is_some();
-        let mut spans = crate::ui::widgets::timer_cell(t, elapsed, narrow, offer)?;
+        let mut spans = crate::ui::widgets::timer_cell(t, elapsed, narrow, offer, &self.palette)?;
         if self.timer_stale {
-            spans.push(ratatui::text::Span::styled(" ~", crate::ui::theme::muted()));
+            spans.push(ratatui::text::Span::styled(" ~", self.palette.muted()));
         }
         if self.queued_writes > 0 {
             spans.push(ratatui::text::Span::styled(
                 format!(" ↑{}", self.queued_writes),
-                ratatui::style::Style::default().fg(crate::ui::theme::ACCENT),
+                ratatui::style::Style::default().fg(self.palette.accent()),
             ));
         }
         Some(spans)
@@ -746,13 +774,15 @@ impl App {
 }
 
 #[cfg(test)]
-mod tests {
+pub(crate) mod tests {
     use super::*;
     use crate::config::{Config, Environment};
     use ratatui::backend::TestBackend;
     use ratatui::Terminal;
 
-    fn test_app(user: Option<String>) -> (App, mpsc::UnboundedReceiver<Action>) {
+    /// The application on Home, coloured, with no queue, whose API is a
+    /// local address no test serves.
+    pub(crate) fn test_app(user: Option<String>) -> (App, mpsc::UnboundedReceiver<Action>) {
         let config = Config::for_environment(Environment::Development);
         let api = ApiClient::with_token(config.api_url.clone(), "tok".into());
         let (tx, rx) = mpsc::unbounded_channel();
@@ -761,9 +791,10 @@ mod tests {
             api,
             user,
             current: Screen::new(ScreenKind::Home),
+            palette: crate::ui::theme::tests::coloured(),
             notification: None,
-            leader_pending: false,
-            goto_pending: false,
+            notification_since: tokio::time::Instant::now(),
+            pending: None,
             command_buffer: None,
             capture: None,
             should_quit: false,
@@ -803,6 +834,63 @@ mod tests {
             .iter()
             .map(|c| c.symbol())
             .collect()
+    }
+
+    fn rendered_colours(app: &mut App) -> Vec<(ratatui::style::Color, ratatui::style::Color)> {
+        let mut terminal = Terminal::new(TestBackend::new(120, 30)).unwrap();
+        terminal.draw(|f| app.render(f)).unwrap();
+        terminal
+            .backend()
+            .buffer()
+            .content()
+            .iter()
+            .map(|c| (c.fg, c.bg))
+            .collect()
+    }
+
+    #[tokio::test]
+    async fn with_no_color_the_whole_screen_is_plain_ribbons_and_widgets_alike() {
+        use crate::ui::theme::glyph_form;
+
+        let plain = Palette::new(
+            false,
+            glyph_form(true, None, None, None, Some("en_GB.UTF-8")),
+        );
+        let (mut app, _rx) = test_app(Some("alice@example.com".into()));
+        app.handle(Action::TimerLoaded(Box::new(running_timer(600))))
+            .await;
+        app.handle(Action::TodayLoaded(Box::new(screens::home::tests::today(
+            screens::home::tests::full(),
+        ))))
+        .await;
+        app.notify(Level::Success, "saved");
+        assert_plain(&mut app, plain, "home");
+
+        app.current = Screen::new(ScreenKind::Timer);
+        app.handle(Action::TimerLoaded(Box::new(running_timer(600))))
+            .await;
+        assert_plain(&mut app, plain, "timer");
+    }
+
+    /// Every cell of `app`'s screen under `plain` is the terminal's own
+    /// colour, and the same screen coloured is not, so the check cannot pass
+    /// on a screen that paints nothing.
+    fn assert_plain(app: &mut App, plain: Palette, screen: &str) {
+        use ratatui::style::Color;
+        let painted = |cells: Vec<(Color, Color)>| -> Vec<(Color, Color)> {
+            cells
+                .into_iter()
+                .filter(|&(fg, bg)| fg != Color::Reset || bg != Color::Reset)
+                .collect()
+        };
+        app.palette = crate::ui::theme::tests::coloured();
+        assert!(
+            !painted(rendered_colours(app)).is_empty(),
+            "{screen} draws in colour when colour is on"
+        );
+        app.palette = plain;
+        let painted = painted(rendered_colours(app));
+        assert!(painted.is_empty(), "{screen} paints {painted:?}");
     }
 
     #[tokio::test]
@@ -1474,54 +1562,93 @@ mod tests {
     #[tokio::test]
     async fn g_prefix_navigates_to_the_ambient_surfaces() {
         let (mut app, _rx) = test_app(None);
+        for (second, place) in [
+            ('p', ScreenKind::Progress),
+            ('r', ScreenKind::Review),
+            ('w', ScreenKind::Week),
+            ('i', ScreenKind::Inbox),
+            ('q', ScreenKind::Queue),
+        ] {
+            assert!(press(&mut app, 'g').is_none());
+            assert_eq!(app.pending, Some(Prefix::GoTo));
+            assert!(matches!(press(&mut app, second), Some(Action::Goto(kind)) if kind == place));
+            assert_eq!(app.pending, None);
+        }
+    }
 
-        assert!(press(&mut app, 'g').is_none());
-        assert!(app.goto_pending);
-
-        assert!(matches!(
-            press(&mut app, 't'),
-            Some(Action::Goto(ScreenKind::Timer))
-        ));
-        assert!(!app.goto_pending);
-
-        press(&mut app, 'g');
-        assert!(matches!(
-            press(&mut app, 'p'),
-            Some(Action::Goto(ScreenKind::Progress))
-        ));
-        press(&mut app, 'g');
-        assert!(matches!(
-            press(&mut app, 'r'),
-            Some(Action::Goto(ScreenKind::Review))
-        ));
-
-        press(&mut app, 'g');
-        assert!(matches!(
-            press(&mut app, 'w'),
-            Some(Action::Goto(ScreenKind::Week))
-        ));
+    /// The header's title and the view row's selected name, as drawn.
+    fn title_and_selected_view(app: &mut App) -> (String, String) {
+        let mut terminal = Terminal::new(TestBackend::new(160, 12)).unwrap();
+        terminal.draw(|f| app.render(f)).unwrap();
+        let buffer = terminal.backend().buffer();
+        let row = |y: u16| -> String { (0..160).map(|x| buffer[(x, y)].symbol()).collect() };
+        let header = row(0);
+        let title = header
+            .split("  ›  ")
+            .nth(1)
+            .and_then(|rest| rest.split("    ").next())
+            .unwrap_or_default()
+            .trim()
+            .to_string();
+        let accent = app.palette.accent();
+        let selected: String = (0..160)
+            .filter(|&x| buffer[(x, 1)].bg == accent)
+            .map(|x| buffer[(x, 1)].symbol())
+            .collect();
+        (title, selected.trim().to_string())
     }
 
     #[tokio::test]
-    async fn gg_tops_a_list_and_is_inert_where_there_is_none() {
-        let (mut app, _rx) = test_app(None);
-
-        app.current = Screen::new(ScreenKind::Books);
-        press(&mut app, 'g');
-        assert!(matches!(press(&mut app, 'g'), Some(Action::BooksJumpStart)));
-
-        app.current = Screen::new(ScreenKind::Home);
-        press(&mut app, 'g');
-        assert!(press(&mut app, 'g').is_none());
+    async fn a_person_moves_through_every_view_with_g_t_and_back_with_g_capital_t() {
+        let (mut app, _rx) = test_app(Some("alice@example.com".into()));
+        assert_eq!(
+            title_and_selected_view(&mut app),
+            ("Home".to_string(), "Home".to_string())
+        );
+        let mut forward = Vec::new();
+        for _ in 0..views::VIEWS.len() {
+            press(&mut app, 'g');
+            let action = press(&mut app, 't').expect("g t acts");
+            app.handle(action).await;
+            let (title, selected) = title_and_selected_view(&mut app);
+            assert_eq!(title, selected, "the row agrees with the screen");
+            forward.push(title);
+        }
+        assert_eq!(
+            forward,
+            [
+                "Timer",
+                "Week",
+                "Progress",
+                "Review",
+                "Inbox",
+                "Books",
+                "Notes",
+                "Activities",
+                "Home"
+            ]
+        );
+        let mut back = Vec::new();
+        for _ in 0..views::VIEWS.len() {
+            press(&mut app, 'g');
+            let action = press(&mut app, 'T').expect("g T acts");
+            app.handle(action).await;
+            let (title, selected) = title_and_selected_view(&mut app);
+            assert_eq!(title, selected, "the row agrees with the screen");
+            back.push(title);
+        }
+        forward.reverse();
+        forward.rotate_left(1);
+        assert_eq!(back, forward);
     }
 
     #[tokio::test]
     async fn g_prefix_then_unmapped_key_clears_without_acting() {
         let (mut app, _rx) = test_app(None);
         press(&mut app, 'g');
-        assert!(app.goto_pending);
+        assert_eq!(app.pending, Some(Prefix::GoTo));
         assert!(press(&mut app, 'z').is_none());
-        assert!(!app.goto_pending);
+        assert_eq!(app.pending, None);
     }
 
     fn overrun_snapshot(id: i64) -> Timer {

@@ -10,12 +10,16 @@ use tokio::sync::mpsc::UnboundedSender;
 
 use crate::api::{Activity, ActivityFilters, ApiClient, ApiError};
 use crate::app::action::Action;
+use crate::app::footer::Keys;
 use crate::messages;
 use crate::queue::{self, FoldedActivity, QueueStore, WriteOutcome};
-use crate::ui::notify::Level;
 use crate::ui::panel::{render_panel_state, PanelFailure, PanelState};
 use crate::ui::search::{self, SearchBox};
-use crate::ui::{layout::bordered, theme, widgets};
+use crate::ui::theme::Palette;
+use crate::ui::widgets;
+use cli_ui::Level;
+use cli_ui::{bordered, Focus};
+use cli_ui::{Styles, Theme};
 
 use super::{notify_seam_error, open_queued, QueuePaths};
 
@@ -508,7 +512,7 @@ impl Activities {
         search::title_with_query(&base, &self.search)
     }
 
-    fn status_line(&self) -> Line<'static> {
+    fn status_line(&self, palette: &Palette) -> Line<'static> {
         let total = if self.total > 0 {
             self.total
         } else {
@@ -523,21 +527,23 @@ impl Activities {
         if self.loading {
             s.push_str("· loading… ");
         }
-        Line::from(Span::styled(s, theme::muted()))
+        Line::from(Span::styled(s, palette.muted()))
     }
 
-    pub fn render(&mut self, frame: &mut Frame, area: Rect) {
+    pub fn render(&mut self, frame: &mut Frame, area: Rect, palette: &Palette) {
         if let Some(a) = self.detail.clone() {
-            self.render_detail(frame, area, &a);
+            self.render_detail(frame, area, &a, palette);
             return;
         }
 
-        let block = bordered(self.panel_title()).title_bottom(self.status_line().right_aligned());
+        let block = bordered(self.panel_title(), Focus::Idle, palette)
+            .title_bottom(self.status_line(palette).right_aligned());
 
         if self.visible().is_empty() {
             if !self.search.is_empty() && !self.items.is_empty() {
                 frame.render_widget(
-                    Paragraph::new(search::no_matches_line(&self.search.query)).block(block),
+                    Paragraph::new(search::no_matches_line(&self.search.query, palette))
+                        .block(block),
                     area,
                 );
                 return;
@@ -553,7 +559,7 @@ impl Activities {
                     ),
                 }
             };
-            render_panel_state(frame, area, block, &state);
+            render_panel_state(frame, area, block, &state, palette);
             return;
         }
 
@@ -562,7 +568,7 @@ impl Activities {
         let rows: Vec<Row> = self
             .visible()
             .iter()
-            .map(|f| activity_row(f, now, &query))
+            .map(|f| activity_row(f, now, &query, palette))
             .collect();
         let table = Table::new(
             rows,
@@ -577,18 +583,18 @@ impl Activities {
         )
         .header(
             Row::new(vec!["STATUS", "KIND", "TITLE", "DOMAIN", "DUR", "WHEN"])
-                .style(theme::header()),
+                .style(palette.emphasis()),
         )
         .block(block)
-        .row_highlight_style(theme::selection())
+        .row_highlight_style(palette.selection())
         .highlight_symbol("▌ ");
         frame.render_stateful_widget(table, area, &mut self.state);
     }
 
-    fn render_detail(&self, frame: &mut Frame, area: Rect, a: &Activity) {
+    fn render_detail(&self, frame: &mut Frame, area: Rect, a: &Activity, palette: &Palette) {
         let mut lines: Vec<Line> = Vec::new();
         lines.push(Line::from(vec![
-            widgets::activity_status_pill(a.status.as_deref()),
+            widgets::activity_status_pill(a.status.as_deref(), palette),
             Span::raw("  "),
             Span::styled(
                 a.title.clone(),
@@ -610,7 +616,10 @@ impl Activities {
             tags.push(format!("domain {d}"));
         }
         if !tags.is_empty() {
-            lines.push(Line::from(Span::styled(tags.join("  ·  "), theme::muted())));
+            lines.push(Line::from(Span::styled(
+                tags.join("  ·  "),
+                palette.muted(),
+            )));
         }
 
         let mut timing: Vec<String> = Vec::new();
@@ -629,11 +638,11 @@ impl Activities {
         if !timing.is_empty() {
             lines.push(Line::from(Span::styled(
                 timing.join("  ·  "),
-                theme::muted(),
+                palette.muted(),
             )));
         }
         if a.is_archived() {
-            lines.push(Line::from(Span::styled("archived", theme::muted())));
+            lines.push(Line::from(Span::styled("archived", palette.muted())));
         }
 
         if let Some(notes) = a.notes_generated.as_deref().filter(|n| !n.is_empty()) {
@@ -645,35 +654,34 @@ impl Activities {
 
         frame.render_widget(
             Paragraph::new(lines)
-                .block(bordered("Activity"))
+                .block(bordered("Activity", Focus::Idle, palette))
                 .wrap(Wrap { trim: false }),
             area,
         );
     }
 
-    pub fn hints(&self) -> Line<'static> {
+    pub fn keys(&self) -> Keys {
         if self.detail.is_some() {
-            return widgets::footer_hints(&[("↵/Esc", "close"), ("h", "back")]);
+            return Keys::owned().act("h", "back").always("esc", "close");
         }
         if self.search.active {
-            return search::search_hints();
+            return Keys::search();
         }
-        let mut hints: Vec<(&str, &str)> = vec![
-            ("j/k", "move"),
-            ("↵", "detail"),
-            ("c", "done"),
-            ("a", "archive"),
-            ("d", "dup"),
-            ("t", "timer"),
-            ("f", "filter"),
-            ("[ ]", "page"),
-            ("/", "find"),
-        ];
-        if !self.search.is_empty() {
-            hints.push(("n/N", "match"));
-        }
-        hints.push(("h", "back"));
-        widgets::footer_hints(&hints)
+        let keys = Keys::new()
+            .motion("j/k", "move")
+            .act("enter", "detail")
+            .act("c", "done")
+            .act("a", "archive")
+            .act("d", "dup")
+            .act("t", "timer")
+            .act("f", "filter")
+            .motion("[/]", "page")
+            .act("/", "find");
+        let keys = match self.search.is_empty() {
+            true => keys,
+            false => keys.motion("n/N", "match"),
+        };
+        keys.act("h", "back")
     }
 }
 
@@ -688,7 +696,12 @@ fn matches_query(a: &Activity, q: &str) -> bool {
         || hit(&a.status)
 }
 
-fn activity_row(f: &FoldedActivity, now: Timestamp, query: &str) -> Row<'static> {
+fn activity_row(
+    f: &FoldedActivity,
+    now: Timestamp,
+    query: &str,
+    palette: &Palette,
+) -> Row<'static> {
     let a = &f.activity;
     let when = a
         .started_at
@@ -696,26 +709,26 @@ fn activity_row(f: &FoldedActivity, now: Timestamp, query: &str) -> Row<'static>
         .unwrap_or_default();
 
     if f.is_provisional() {
-        let amber = Style::default().fg(theme::WARN);
+        let amber = Style::default().fg(palette.notice_warning());
         let dur = a
             .duration_minutes
             .map(|d| format!("{d}m"))
             .unwrap_or_default();
         return Row::new(vec![
             Cell::from("◔ queued").style(amber),
-            Cell::from(a.kind.clone().unwrap_or_default()).style(theme::muted()),
+            Cell::from(a.kind.clone().unwrap_or_default()).style(palette.muted()),
             Cell::from(Line::from(vec![
                 Span::styled(a.title.clone(), amber),
-                Span::styled("  provisional · queued", theme::muted()),
+                Span::styled("  provisional · queued", palette.muted()),
             ])),
-            Cell::from(a.domain_name.clone().unwrap_or_default()).style(theme::muted()),
+            Cell::from(a.domain_name.clone().unwrap_or_default()).style(palette.muted()),
             Cell::from(dur).style(amber),
-            Cell::from(when).style(theme::muted()),
+            Cell::from(when).style(palette.muted()),
         ]);
     }
 
     let title_style = if a.is_archived() {
-        theme::muted()
+        palette.muted()
     } else {
         Style::default()
     };
@@ -725,11 +738,11 @@ fn activity_row(f: &FoldedActivity, now: Timestamp, query: &str) -> Row<'static>
                 a.duration_minutes
                     .map(|d| format!("{d}m"))
                     .unwrap_or_default(),
-                theme::muted(),
+                palette.muted(),
             ),
             Span::styled(
                 format!(" ◔+{}m", f.queued_minutes),
-                Style::default().fg(theme::WARN),
+                Style::default().fg(palette.notice_warning()),
             ),
         ]))
     } else {
@@ -738,16 +751,21 @@ fn activity_row(f: &FoldedActivity, now: Timestamp, query: &str) -> Row<'static>
                 .map(|d| format!("{d}m"))
                 .unwrap_or_default(),
         )
-        .style(theme::muted())
+        .style(palette.muted())
     };
-    let title_cell = Cell::from(Line::from(search::highlight(&a.title, query, title_style)));
+    let title_cell = Cell::from(Line::from(search::highlight(
+        &a.title,
+        query,
+        title_style,
+        palette,
+    )));
     Row::new(vec![
-        Cell::from(widgets::activity_status_pill(a.status.as_deref())),
-        Cell::from(a.kind.clone().unwrap_or_default()).style(theme::muted()),
+        Cell::from(widgets::activity_status_pill(a.status.as_deref(), palette)),
+        Cell::from(a.kind.clone().unwrap_or_default()).style(palette.muted()),
         title_cell,
-        Cell::from(a.domain_name.clone().unwrap_or_default()).style(theme::muted()),
+        Cell::from(a.domain_name.clone().unwrap_or_default()).style(palette.muted()),
         dur_cell,
-        Cell::from(when).style(theme::muted()),
+        Cell::from(when).style(palette.muted()),
     ])
 }
 
@@ -1196,10 +1214,11 @@ mod tests {
     }
 
     fn render_activities(s: &mut Activities) -> String {
+        let palette = &crate::ui::theme::tests::coloured();
         use ratatui::backend::TestBackend;
         use ratatui::Terminal;
         let mut terminal = Terminal::new(TestBackend::new(110, 20)).unwrap();
-        terminal.draw(|f| s.render(f, f.area())).unwrap();
+        terminal.draw(|f| s.render(f, f.area(), palette)).unwrap();
         terminal
             .backend()
             .buffer()

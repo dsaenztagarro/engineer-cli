@@ -9,10 +9,13 @@ use tokio::sync::mpsc::UnboundedSender;
 
 use crate::api::{ApiClient, ApiError, TimerSettings};
 use crate::app::action::Action;
+use crate::app::footer::Keys;
 use crate::messages;
-use crate::ui::notify::Level;
 use crate::ui::panel::{render_panel_state, PanelFailure, PanelState};
-use crate::ui::{layout::bordered, theme, widgets};
+use crate::ui::theme::Palette;
+use cli_ui::Level;
+use cli_ui::Styles;
+use cli_ui::{bordered, Focus};
 
 #[derive(Default)]
 pub struct Settings {
@@ -57,8 +60,12 @@ impl Settings {
         None
     }
 
-    pub fn render(&mut self, frame: &mut Frame, area: Rect) {
-        let block = bordered("Your timer · read-only — edit on the web");
+    pub fn render(&mut self, frame: &mut Frame, area: Rect, palette: &Palette) {
+        let block = bordered(
+            "Your timer · read-only — edit on the web",
+            Focus::Idle,
+            palette,
+        );
 
         let Some(s) = self.settings.as_ref() else {
             let state = if let Some(f) = &self.failure {
@@ -66,7 +73,7 @@ impl Settings {
             } else {
                 PanelState::Loading
             };
-            render_panel_state(frame, area, block, &state);
+            render_panel_state(frame, area, block, &state, palette);
             return;
         };
 
@@ -75,7 +82,7 @@ impl Settings {
 
         let row = |label: &str, value: String| {
             Line::from(vec![
-                Span::styled(format!("  {label:<34}"), theme::muted()),
+                Span::styled(format!("  {label:<34}"), palette.muted()),
                 Span::styled(value, Style::default().add_modifier(Modifier::BOLD)),
             ])
         };
@@ -113,15 +120,15 @@ impl Settings {
             Line::from(""),
             Line::from(Span::styled(
                 "  These values drive every timer surface here. Editing lives on the web:",
-                theme::muted(),
+                palette.muted(),
             )),
-            Line::from(Span::styled("  engineer › Settings", theme::muted())),
+            Line::from(Span::styled("  engineer › Settings", palette.muted())),
         ];
         frame.render_widget(Paragraph::new(lines), inner);
     }
 
-    pub fn hints(&self) -> Line<'static> {
-        widgets::footer_hints(&[("r", "refresh"), ("h", "home")])
+    pub fn keys(&self) -> Keys {
+        Keys::new().act("r", "refresh").act("h", "home")
     }
 }
 
@@ -172,6 +179,7 @@ mod tests {
 
     #[tokio::test]
     async fn loaded_settings_render_every_knob() {
+        let palette = &crate::ui::theme::tests::coloured();
         let config = Config::for_environment(Environment::Development);
         let api = ApiClient::with_token(config.api_url.clone(), "tok".into());
         let (tx, rx) = mpsc::unbounded_channel();
@@ -184,7 +192,7 @@ mod tests {
 
         let mut terminal = Terminal::new(TestBackend::new(84, 26)).unwrap();
         terminal
-            .draw(|frame| screen.render(frame, frame.area()))
+            .draw(|frame| screen.render(frame, frame.area(), palette))
             .unwrap();
         let content: String = terminal
             .backend()
@@ -201,9 +209,10 @@ mod tests {
     }
 
     fn render_to_string(screen: &mut Settings) -> String {
+        let palette = &crate::ui::theme::tests::coloured();
         let mut terminal = Terminal::new(TestBackend::new(84, 26)).unwrap();
         terminal
-            .draw(|frame| screen.render(frame, frame.area()))
+            .draw(|frame| screen.render(frame, frame.area(), palette))
             .unwrap();
         terminal
             .backend()
@@ -275,6 +284,7 @@ mod tests {
 
     #[tokio::test]
     async fn a_load_failure_renders_the_tier2_panel_not_a_blank() {
+        let palette = &crate::ui::theme::tests::coloured();
         let config = Config::for_environment(Environment::Development);
         let api = ApiClient::with_token(config.api_url.clone(), "tok".into());
         let (tx, rx) = mpsc::unbounded_channel();
@@ -293,7 +303,7 @@ mod tests {
 
         let mut terminal = Terminal::new(TestBackend::new(84, 26)).unwrap();
         terminal
-            .draw(|frame| screen.render(frame, frame.area()))
+            .draw(|frame| screen.render(frame, frame.area(), palette))
             .unwrap();
         let content: String = terminal
             .backend()

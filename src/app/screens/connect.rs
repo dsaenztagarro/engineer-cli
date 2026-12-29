@@ -10,10 +10,13 @@ use tokio::sync::mpsc::UnboundedSender;
 
 use crate::api::{ApiClient, ApiError, CaptureSource};
 use crate::app::action::Action;
+use crate::app::footer::Keys;
 use crate::messages;
-use crate::ui::notify::Level;
 use crate::ui::panel::{render_panel_state, PanelFailure, PanelState};
-use crate::ui::{layout::bordered, theme, widgets};
+use crate::ui::theme::Palette;
+use cli_ui::Level;
+use cli_ui::{bordered, Focus};
+use cli_ui::{Styles, Theme};
 
 enum Prompt {
     /// `feed` is `Some` for a source whose `connect` takes a feed URL.
@@ -281,19 +284,21 @@ impl Connect {
         }
     }
 
-    pub fn render(&mut self, frame: &mut Frame, area: Rect) {
+    pub fn render(&mut self, frame: &mut Frame, area: Rect, palette: &Palette) {
         match self.prompt.as_ref() {
             Some(Prompt::Connect { source, feed }) => {
-                render_connect(frame, area, source, feed.as_deref())
+                render_connect(frame, area, source, feed.as_deref(), palette)
             }
-            Some(Prompt::Requirement { source }) => render_requirement(frame, area, source),
-            Some(Prompt::Disconnect { source }) => render_disconnect(frame, area, source),
-            None => self.render_list(frame, area),
+            Some(Prompt::Requirement { source }) => {
+                render_requirement(frame, area, source, palette)
+            }
+            Some(Prompt::Disconnect { source }) => render_disconnect(frame, area, source, palette),
+            None => self.render_list(frame, area, palette),
         }
     }
 
-    fn render_list(&mut self, frame: &mut Frame, area: Rect) {
-        let block = bordered("Connect · sources");
+    fn render_list(&mut self, frame: &mut Frame, area: Rect, palette: &Palette) {
+        let block = bordered("Connect · sources", Focus::Idle, palette);
 
         if self.sources.is_empty() {
             let state = if let Some(f) = &self.failure {
@@ -305,7 +310,7 @@ impl Connect {
                     hint: Some("no capture sources".into()),
                 }
             };
-            render_panel_state(frame, area, block, &state);
+            render_panel_state(frame, area, block, &state, palette);
             return;
         }
 
@@ -321,12 +326,16 @@ impl Connect {
                     "point engineer at what you already do",
                     Style::default().add_modifier(Modifier::BOLD),
                 ),
-                Span::styled("  ·  drafts appear in your inbox", theme::muted()),
+                Span::styled("  ·  drafts appear in your inbox", palette.muted()),
             ])),
             chunks[0],
         );
 
-        let rows: Vec<Row> = self.sources.iter().map(source_row).collect();
+        let rows: Vec<Row> = self
+            .sources
+            .iter()
+            .map(|s| source_row(s, palette))
+            .collect();
         let table = Table::new(
             rows,
             [
@@ -335,33 +344,29 @@ impl Connect {
                 Constraint::Min(20),    // reads / requirement
             ],
         )
-        .header(Row::new(vec!["STATE", "SOURCE", "READS"]).style(theme::header()))
-        .row_highlight_style(theme::selection())
+        .header(Row::new(vec!["STATE", "SOURCE", "READS"]).style(palette.emphasis()))
+        .row_highlight_style(palette.selection())
         .highlight_symbol("▌ ");
         let mut state = TableState::default();
         state.select(Some(self.selected));
         frame.render_stateful_widget(table, chunks[1], &mut state);
     }
 
-    pub fn hints(&self) -> Line<'static> {
+    pub fn keys(&self) -> Keys {
         match self.prompt.as_ref() {
-            Some(Prompt::Connect { feed: Some(_), .. }) => {
-                widgets::footer_hints(&[("⏎", "connect"), ("Esc", "cancel")])
-            }
-            Some(Prompt::Connect { feed: None, .. }) => {
-                widgets::footer_hints(&[("y/⏎", "connect"), ("Esc", "cancel")])
-            }
-            Some(Prompt::Requirement { .. }) => widgets::footer_hints(&[("Esc", "back")]),
-            Some(Prompt::Disconnect { .. }) => {
-                widgets::footer_hints(&[("y/⏎", "disconnect"), ("Esc", "cancel")])
-            }
-            None => widgets::footer_hints(&[
-                ("j/k", "move"),
-                ("c", "connect"),
-                ("d", "disconnect"),
-                ("s", "sync"),
-                ("h", "back"),
-            ]),
+            Some(Prompt::Connect { .. }) => Keys::owned()
+                .act("enter", "connect")
+                .always("esc", "cancel"),
+            Some(Prompt::Requirement { .. }) => Keys::owned().always("esc", "back"),
+            Some(Prompt::Disconnect { .. }) => Keys::owned()
+                .act("enter", "disconnect")
+                .always("esc", "cancel"),
+            None => Keys::new()
+                .motion("j/k", "move")
+                .act("c", "connect")
+                .act("d", "disconnect")
+                .act("s", "sync")
+                .act("h", "back"),
         }
     }
 }
@@ -375,19 +380,23 @@ fn problem_text(e: &ApiError) -> String {
     }
 }
 
-fn source_row(s: &CaptureSource) -> Row<'static> {
+fn source_row(s: &CaptureSource, palette: &Palette) -> Row<'static> {
     let state = if s.connected {
         Span::styled(
             " connected ",
-            Style::default().fg(theme::INK_ON_FILL).bg(theme::SUCCESS),
+            Style::default()
+                .fg(palette.text_inverse())
+                .bg(palette.notice_success()),
         )
     } else if !s.connectable {
         Span::styled(
             " needs GitHub ",
-            Style::default().fg(theme::INK_ON_FILL).bg(theme::WARN),
+            Style::default()
+                .fg(palette.text_inverse())
+                .bg(palette.notice_warning()),
         )
     } else {
-        Span::styled("not connected", theme::muted())
+        Span::styled("not connected", palette.muted())
     };
     let reads = s
         .requirement
@@ -397,55 +406,65 @@ fn source_row(s: &CaptureSource) -> Row<'static> {
     Row::new(vec![
         Cell::from(Line::from(state)),
         Cell::from(s.name.clone()),
-        Cell::from(reads).style(theme::muted()),
+        Cell::from(reads).style(palette.muted()),
     ])
 }
 
-fn render_connect(frame: &mut Frame, area: Rect, source: &CaptureSource, feed: Option<&str>) {
-    let mut lines = trust_lines(source);
+fn render_connect(
+    frame: &mut Frame,
+    area: Rect,
+    source: &CaptureSource,
+    feed: Option<&str>,
+    palette: &Palette,
+) {
+    let mut lines = trust_lines(source, palette);
     lines.push(Line::from(""));
     if let Some(url) = feed {
         lines.push(Line::from(Span::styled(
             "calendar feed url",
-            theme::muted(),
+            palette.muted(),
         )));
         lines.push(Line::from(vec![
             Span::raw(url.to_string()),
-            Span::styled("█", theme::muted()),
+            Span::styled("█", palette.muted()),
         ]));
         lines.push(Line::from(""));
         lines.push(Line::from(Span::styled(
             "⏎ connects with this feed · Esc cancels — nothing connects until you say so",
-            theme::muted(),
+            palette.muted(),
         )));
     } else {
         lines.push(Line::from(vec![
             Span::styled(
                 format!("Connect {}?", source.name),
                 Style::default()
-                    .fg(theme::ACCENT)
+                    .fg(palette.accent())
                     .add_modifier(Modifier::BOLD),
             ),
             Span::styled(
                 "  y/⏎ to connect · Esc to cancel — nothing connects until you say so.",
-                theme::muted(),
+                palette.muted(),
             ),
         ]));
     }
     frame.render_widget(
         Paragraph::new(lines)
-            .block(bordered(format!("Connect · {}", source.name)))
+            .block(bordered(
+                format!("Connect · {}", source.name),
+                Focus::Idle,
+                palette,
+            ))
             .wrap(Wrap { trim: false }),
         area,
     );
 }
 
-fn render_requirement(frame: &mut Frame, area: Rect, source: &CaptureSource) {
+fn render_requirement(frame: &mut Frame, area: Rect, source: &CaptureSource, palette: &Palette) {
     let mut lines = vec![
         Line::from(Span::styled(
             format!("{} needs GitHub connected first", source.name),
             Style::default()
-                .fg(theme::WARN)
+                .fg(palette.notice_warning())
                 .add_modifier(Modifier::BOLD),
         )),
         Line::from(""),
@@ -455,50 +474,54 @@ fn render_requirement(frame: &mut Frame, area: Rect, source: &CaptureSource) {
         if let Some(url) = &req.url {
             lines.push(Line::from(""));
             lines.push(Line::from(vec![
-                Span::styled("connect it on the web  ", theme::muted()),
-                Span::styled(url.clone(), Style::default().fg(theme::ACCENT)),
+                Span::styled("connect it on the web  ", palette.muted()),
+                Span::styled(url.clone(), Style::default().fg(palette.accent())),
             ]));
         }
     }
     lines.push(Line::from(""));
     lines.push(Line::from(Span::styled(
         "GitHub sign-in happens in the browser — the CLI never asks for it here. Esc to go back.",
-        theme::muted(),
+        palette.muted(),
     )));
     frame.render_widget(
         Paragraph::new(lines)
-            .block(bordered(format!("Connect · {}", source.name)))
+            .block(bordered(
+                format!("Connect · {}", source.name),
+                Focus::Idle,
+                palette,
+            ))
             .wrap(Wrap { trim: false }),
         area,
     );
 }
 
-fn render_disconnect(frame: &mut Frame, area: Rect, source: &CaptureSource) {
+fn render_disconnect(frame: &mut Frame, area: Rect, source: &CaptureSource, palette: &Palette) {
     let lines = vec![
         Line::from(Span::styled(
             format!("Disconnect {}?", source.name),
             Style::default()
-                .fg(theme::DANGER)
+                .fg(palette.error())
                 .add_modifier(Modifier::BOLD),
         )),
         Line::from(""),
         Line::from(Span::styled(
             "It stops producing new drafts. Drafts already in your inbox are kept —",
-            theme::muted(),
+            palette.muted(),
         )),
         Line::from(Span::styled(
             "disconnect turns the source off, it doesn't delete what it captured.",
-            theme::muted(),
+            palette.muted(),
         )),
         Line::from(""),
         Line::from(Span::styled(
             "y/⏎ to disconnect · Esc to keep it connected.",
-            theme::muted(),
+            palette.muted(),
         )),
     ];
     frame.render_widget(
         Paragraph::new(lines)
-            .block(bordered("Connect · disconnect"))
+            .block(bordered("Connect · disconnect", Focus::Idle, palette))
             .wrap(Wrap { trim: false }),
         area,
     );
@@ -506,22 +529,22 @@ fn render_disconnect(frame: &mut Frame, area: Rect, source: &CaptureSource) {
 
 /// Verbatim from the payload: the copy is contract (engineer's api-wire
 /// record), so changing it is an API change, never a client edit.
-fn trust_lines(source: &CaptureSource) -> Vec<Line<'static>> {
+fn trust_lines(source: &CaptureSource, palette: &Palette) -> Vec<Line<'static>> {
     vec![
         Line::from(Span::styled(
             "What this reads — and never reads",
-            theme::header(),
+            palette.emphasis(),
         )),
         Line::from(""),
-        trust_row("reads", &source.trust.reads),
-        trust_row("never reads", &source.trust.never_reads),
-        trust_row("promise", &source.trust.promise),
+        trust_row("reads", &source.trust.reads, palette),
+        trust_row("never reads", &source.trust.never_reads, palette),
+        trust_row("promise", &source.trust.promise, palette),
     ]
 }
 
-fn trust_row(label: &str, value: &str) -> Line<'static> {
+fn trust_row(label: &str, value: &str, palette: &Palette) -> Line<'static> {
     Line::from(vec![
-        Span::styled(format!("{label:<12}"), theme::muted()),
+        Span::styled(format!("{label:<12}"), palette.muted()),
         Span::raw(value.to_string()),
     ])
 }
@@ -589,10 +612,11 @@ mod tests {
     }
 
     fn render(s: &mut Connect) -> String {
+        let palette = &crate::ui::theme::tests::coloured();
         use ratatui::backend::TestBackend;
         use ratatui::Terminal;
         let mut terminal = Terminal::new(TestBackend::new(100, 24)).unwrap();
-        terminal.draw(|f| s.render(f, f.area())).unwrap();
+        terminal.draw(|f| s.render(f, f.area(), palette)).unwrap();
         terminal
             .backend()
             .buffer()
