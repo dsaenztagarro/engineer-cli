@@ -8,6 +8,7 @@ use url::Url;
 use crate::auth::TokenProvider;
 
 mod activities;
+mod agent_sessions;
 mod audit;
 mod automations;
 mod books;
@@ -17,6 +18,7 @@ mod envelope;
 mod error;
 mod notes;
 mod progress;
+mod repositories;
 mod review;
 mod segments;
 mod targets;
@@ -25,9 +27,14 @@ mod today;
 mod weeks;
 
 pub use activities::{Activity, ActivityCreate, ActivityFilters, ActivityUpdate};
+pub use agent_sessions::{
+    SentModel, SentScope, SentSession, SentTurn, TurnBy, UsageFilters, UsagePage,
+};
 pub use audit::{AuditAcknowledged, AuditRead, AuditSegment};
 pub use automations::Task;
 pub use books::{Book, BookChapter, BookStatus, BookUpdate};
+#[cfg(test)]
+pub(crate) use capture::fixtures as capture_fixtures;
 pub use capture::CaptureSource;
 pub use domains::Domain;
 pub use envelope::List;
@@ -43,6 +50,7 @@ pub use notes::{Anchor, AnchorData, Note, NoteFilters, NoteInput};
 // spelling rather than each re-deriving it.
 pub(crate) use notes::derive_title_content;
 pub use progress::{DayMinutes, PaceState, Progress, ProgressReading, TargetRef};
+pub use repositories::Repository;
 pub use review::{Dashboard, RateResult, Topic, TopicFilters};
 pub use segments::{Segment, SegmentUpdate};
 pub use targets::{TargetCreate, TargetScope, TargetState};
@@ -163,6 +171,15 @@ impl ApiClient {
         body: &B,
     ) -> Result<T, ApiError> {
         let req = self.request(Method::PATCH, path).await?.json(body);
+        send(req).await
+    }
+
+    async fn put<B: Serialize, T: DeserializeOwned>(
+        &self,
+        path: &str,
+        body: &B,
+    ) -> Result<T, ApiError> {
+        let req = self.request(Method::PUT, path).await?.json(body);
         send(req).await
     }
 

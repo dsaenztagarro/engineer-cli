@@ -82,8 +82,15 @@ impl ApiClient {
     }
 }
 
+/// The server's capture promise, which this client renders verbatim and never restates.
+#[cfg(test)]
+pub(crate) mod fixtures {
+    pub const PROMISE: &str = "Private, and nothing counts until you say so. Drafts come only from things you authored — calendar blocks you scheduled, commits you pushed. No screenshots, no keystrokes, no reading what's inside an event, a commit or a session. Git and calendar never log by themselves; delete any suggestion any time. Coding agents, once you switch them on, log the time you attended a session by themselves.";
+}
+
 #[cfg(test)]
 mod tests {
+    use super::fixtures::PROMISE;
     use super::*;
     use url::Url;
     use wiremock::matchers::{body_json, method, path};
@@ -110,7 +117,7 @@ mod tests {
             "trust": {
                 "reads": "Commit times and counts on repositories your activities anchor.",
                 "never_reads": "Never messages, never code.",
-                "promise": "Private, and nothing counts until you say so."
+                "promise": PROMISE
             },
             "params": []
         })
@@ -123,7 +130,7 @@ mod tests {
             "trust": {
                 "reads": "The titles and times of past events on this one calendar.",
                 "never_reads": "Never descriptions, never attendees, never anything upcoming.",
-                "promise": "Private, and nothing counts until you say so."
+                "promise": PROMISE
             },
             "params": ["feed_url"]
         })

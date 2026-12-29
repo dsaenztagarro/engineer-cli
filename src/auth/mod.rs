@@ -63,6 +63,10 @@ pub fn is_logged_in(cfg: &Config) -> bool {
     matches!(storage::load(&cfg.keyring_account()), Ok(Some(_)))
 }
 
+pub fn load_refresh(cfg: &Config) -> Result<Option<String>> {
+    storage::load(&cfg.keyring_account())
+}
+
 pub fn store_refresh(cfg: &Config, refresh_token: &str) -> Result<()> {
     storage::store(&cfg.keyring_account(), refresh_token)
 }
