@@ -870,6 +870,39 @@ pub(crate) mod tests {
         app.handle(Action::TimerLoaded(Box::new(running_timer(600))))
             .await;
         assert_plain(&mut app, plain, "timer");
+
+        for kind in ScreenKind::ALL {
+            app.current = Screen::new(kind);
+            assert_plain(&mut app, plain, kind.title());
+        }
+    }
+
+    fn rendered_rows(app: &mut App, cols: u16, rows: u16) -> Vec<String> {
+        let mut terminal = Terminal::new(TestBackend::new(cols, rows)).unwrap();
+        terminal.draw(|f| app.render(f)).unwrap();
+        let buffer = terminal.backend().buffer();
+        (0..rows)
+            .map(|y| (0..cols).map(|x| buffer[(x, y)].symbol()).collect())
+            .collect()
+    }
+
+    #[tokio::test]
+    async fn the_new_activity_form_says_its_keys_and_its_mode_in_the_footer_alone() {
+        let (mut app, _rx) = test_app(Some("alice@example.com".into()));
+        app.current = Screen::new(ScreenKind::ActivityNew);
+        let rows = rendered_rows(&mut app, 100, 30);
+        let footer = rows.last().unwrap();
+        assert!(footer.contains("<i> edit"), "{footer}");
+        assert!(footer.contains("<:w> submit"), "{footer}");
+        let saying = |rows: &[String], word: &str| rows.iter().filter(|r| r.contains(word)).count();
+        assert_eq!(saying(&rows, "submit"), 1, "{rows:#?}");
+        assert_eq!(saying(&rows, "edit"), 1, "{rows:#?}");
+
+        app.handle(Action::ActivityEnterInsert).await;
+        let rows = rendered_rows(&mut app, 100, 30);
+        let footer = rows.last().unwrap();
+        assert!(footer.contains("INSERT"), "{footer}");
+        assert_eq!(saying(&rows, "INSERT"), 1, "{rows:#?}");
     }
 
     /// Every cell of `app`'s screen under `plain` is the terminal's own

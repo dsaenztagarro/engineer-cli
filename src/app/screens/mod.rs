@@ -106,6 +106,27 @@ pub enum ScreenKind {
 }
 
 impl ScreenKind {
+    /// Every screen the application defines.
+    #[cfg(test)]
+    pub const ALL: [ScreenKind; 16] = [
+        Self::Login,
+        Self::Home,
+        Self::Books,
+        Self::BookDetail,
+        Self::ActivityNew,
+        Self::Activities,
+        Self::Progress,
+        Self::Timer,
+        Self::Notes,
+        Self::Review,
+        Self::Settings,
+        Self::Audit,
+        Self::Week,
+        Self::Inbox,
+        Self::Connect,
+        Self::Queue,
+    ];
+
     pub fn title(self) -> &'static str {
         match self {
             Self::Login => "Sign in",
@@ -326,6 +347,26 @@ impl Screen {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// A guard on the source, not a behaviour: a test that walks every
+    /// screen walks `ScreenKind::ALL`, so a screen missing from it would go
+    /// untested without anything failing.
+    #[test]
+    fn every_screen_kind_is_in_all() {
+        let source = include_str!("mod.rs");
+        let body = source
+            .split("pub enum ScreenKind {")
+            .nth(1)
+            .and_then(|rest| rest.split('}').next())
+            .expect("the enum is declared here");
+        let declared: Vec<&str> = body
+            .split(',')
+            .map(str::trim)
+            .filter(|variant| !variant.is_empty())
+            .collect();
+        let listed: Vec<String> = ScreenKind::ALL.iter().map(|k| format!("{k:?}")).collect();
+        assert_eq!(declared, listed);
+    }
 
     #[test]
     fn a_week_offset_steps_whole_iso_weeks_from_this_one() {

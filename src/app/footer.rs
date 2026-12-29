@@ -2,14 +2,16 @@
 //! the keys that complete them, and the one place all of it becomes
 //! `cli_ui`'s ribbons.
 //!
-//! A screen declares its keys in the order it teaches them; the footer ranks
-//! them in that order, so a narrowing row lets the last go first, while
-//! motion, `:` and quit never leave. A screen that leaves the keyboard to the
-//! prefixes offers `<g> go to` and `<space> leader` after its own keys, and
-//! their completions are hinted only behind them, once one is pressed.
+//! A state at rest offers `<?> help` first, which never leaves, then its own
+//! keys in the order it teaches them, then `<g> go to` and `<space> leader`,
+//! whose completions are hinted only behind them, once one is pressed. As the
+//! row narrows the screen's actions leave first, from the last; then its
+//! motions and the keys that close the row, from the last; then the leader,
+//! and `<g> go to` last of all. The keymap asks the same `Keys` whether a key
+//! begins a prefix or asks for help, so the row and the keys cannot disagree.
 
 use cli_ui::{Hint, Lead, Theme};
-use crossterm::event::{KeyCode, KeyEvent};
+use crossterm::event::{KeyCode, KeyEvent, KeyModifiers};
 use ratatui::text::Line;
 
 use crate::app::action::Action;
@@ -22,9 +24,9 @@ use crate::ui::theme::Palette;
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Keys {
     offers: Vec<Offer>,
-    /// Whether the prefixes reach this screen now: not while a field or a
-    /// picker takes every key as it is typed.
-    prefixes: bool,
+    /// Whether the prefixes and `?` reach this state: not while a field, a
+    /// picker or a prompt takes the keys it is given.
+    at_rest: bool,
     /// The editing mode the row is led by, while one is on.
     mode: Option<&'static str>,
 }
@@ -37,42 +39,33 @@ struct Offer {
     available: bool,
 }
 
-/// Where an offer stands in the row, and whether it leaves.
+/// Where an offer stands in the row, and when it leaves.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 enum Place {
-    /// Never leaves, in the screen's order.
+    /// In the screen's order, leaving after every action.
     Motion,
-    /// Leaves by rank, in the screen's order.
+    /// In the screen's order, leaving first.
     Action,
-    /// Never leaves, after the prefixes.
+    /// After the prefixes, leaving with the motions.
     Tail,
 }
 
 impl Keys {
-    /// The keys of a screen the prefixes reach.
+    /// The keys of a screen at rest, which the prefixes and `?` reach.
     pub fn new() -> Self {
         Keys {
             offers: Vec::new(),
-            prefixes: true,
+            at_rest: true,
             mode: None,
         }
     }
 
-    /// The keys of a state that takes every key itself, a field or a
-    /// picker, so `g` and `<space>` are typed rather than pressed.
+    /// The keys of a state that takes the keys it is given itself, a field, a
+    /// picker or a prompt, so `g`, `<space>` and `?` are not prefixes or help.
     pub fn owned() -> Self {
         Keys {
-            offers: Vec::new(),
-            prefixes: false,
-            mode: None,
-        }
-    }
-
-    /// The keys of a field in insert mode, the row led by the mode's name.
-    pub fn insert() -> Self {
-        Keys {
-            mode: Some("INSERT"),
-            ..Keys::owned()
+            at_rest: false,
+            ..Keys::new()
         }
     }
 
@@ -84,12 +77,20 @@ impl Keys {
             .always("esc", "cancel")
     }
 
-    /// A motion pair such as `j/k`: one hint that never leaves.
+    /// The row led by an editing mode's name.
+    pub fn mode(self, name: &'static str) -> Self {
+        Keys {
+            mode: Some(name),
+            ..self
+        }
+    }
+
+    /// A motion pair such as `j/k`: one hint, leaving after every action.
     pub fn motion(self, keys: &str, label: &str) -> Self {
         self.offer(keys, label, Place::Motion, true)
     }
 
-    /// An action, leaving after the ones declared before it.
+    /// An action, leaving after the ones declared after it.
     pub fn act(self, key: &str, label: &str) -> Self {
         self.offer(key, label, Place::Action, true)
     }
@@ -99,8 +100,8 @@ impl Keys {
         self.offer(key, label, Place::Action, available)
     }
 
-    /// A key that never leaves and closes the row, after the prefixes: the
-    /// command line, quit, or the way out of a state.
+    /// A key that closes the row, after the prefixes: the command line, quit,
+    /// or the way out of a state.
     pub fn always(self, key: &str, label: &str) -> Self {
         self.offer(key, label, Place::Tail, true)
     }
@@ -115,56 +116,73 @@ impl Keys {
         self
     }
 
-    /// The ribbons: the screen's motions and actions, the actions ranked in
-    /// order, the first highest; the prefixes, where they reach, ranked above
-    /// every action; and the keys that never leave.
+    /// The prefixes this state offers: none unless it is at rest, and not one
+    /// whose key the screen binds to an action of its own.
+    fn prefixes(&self) -> impl Iterator<Item = Prefix> + '_ {
+        [Prefix::GoTo, Prefix::Leader].into_iter().filter(|prefix| {
+            self.at_rest && self.offers.iter().all(|offer| offer.key != prefix.key())
+        })
+    }
+
+    /// The prefix `key` begins in this state, if it offers one.
+    pub fn begins(&self, key: KeyEvent) -> Option<Prefix> {
+        self.prefixes().find(|prefix| prefix.begun_by(key))
+    }
+
+    /// Whether `?` shows the help line in this state.
+    pub fn answers_help(&self) -> bool {
+        self.at_rest
+    }
+
+    /// The ribbons in the row's order: `<?> help`, the screen's motions and
+    /// actions, the prefixes, then the keys that close the row. Ranked so the
+    /// actions leave first, from the last, then the motions and closing keys,
+    /// from the last, then the leader, then go to; help never leaves.
     fn ribbons(&self) -> Vec<Hint<'_>> {
-        let actions = self
+        let (closing, opening): (Vec<&Offer>, Vec<&Offer>) = self
             .offers
             .iter()
-            .filter(|offer| offer.place == Place::Action);
-        let count = actions.count();
-        let mut ranked = 0;
-        let mut hints: Vec<Hint<'_>> = Vec::with_capacity(self.offers.len() + 2);
-        for offer in self
-            .offers
+            .partition(|offer| offer.place == Place::Tail);
+        let closes = closing.len();
+        let row: Vec<&Offer> = opening.into_iter().chain(closing).collect();
+        let actions = row.iter().filter(|o| o.place == Place::Action).count();
+        let standing = row.len() - actions;
+        let (mut action_at, mut standing_at) = (0, 0);
+        let mut ranked: Vec<Hint<'_>> = row
             .iter()
-            .filter(|offer| offer.place != Place::Tail)
-        {
-            let hint = match offer.place {
-                Place::Action => {
-                    ranked += 1;
-                    let rank = rank(count + 1 - ranked);
-                    Hint::ranked(&offer.key, &offer.label, &offer.label, rank)
+            .map(|offer| {
+                let order = if offer.place == Place::Action {
+                    action_at += 1;
+                    actions + 1 - action_at
+                } else {
+                    standing_at += 1;
+                    actions + standing + 1 - standing_at
+                };
+                let hint = Hint::ranked(&offer.key, &offer.label, &offer.label, rank(order));
+                if offer.available {
+                    hint
+                } else {
+                    hint.unavailable()
                 }
-                _ => Hint::fixed(&offer.key, &offer.label),
-            };
-            hints.push(if offer.available {
-                hint
-            } else {
-                hint.unavailable()
-            });
+            })
+            .collect();
+        let above = actions + standing;
+        let prefixes = self.prefixes().map(|prefix| {
+            let order = above
+                + match prefix {
+                    Prefix::GoTo => 2,
+                    Prefix::Leader => 1,
+                };
+            Hint::ranked(prefix.key(), prefix.word(), prefix.word(), rank(order))
+        });
+        let tail = ranked.split_off(row.len() - closes);
+        let mut hints: Vec<Hint<'_>> = Vec::with_capacity(row.len() + 3);
+        if self.answers_help() {
+            hints.push(Hint::fixed("?", "help"));
         }
-        if self.prefixes {
-            let top = rank(count + 1);
-            for prefix in [Prefix::GoTo, Prefix::Leader] {
-                if self.offers.iter().all(|offer| offer.key != prefix.key()) {
-                    hints.push(Hint::ranked(
-                        prefix.key(),
-                        prefix.word(),
-                        prefix.word(),
-                        top,
-                    ));
-                }
-            }
-        }
-        for offer in self
-            .offers
-            .iter()
-            .filter(|offer| offer.place == Place::Tail)
-        {
-            hints.push(Hint::fixed(&offer.key, &offer.label));
-        }
+        hints.extend(ranked);
+        hints.extend(prefixes);
+        hints.extend(tail);
         hints
     }
 }
@@ -289,6 +307,14 @@ impl Prefix {
         match self {
             Prefix::GoTo => "g",
             Prefix::Leader => "space",
+        }
+    }
+
+    /// Whether `key` is the one that begins it.
+    fn begun_by(self, key: KeyEvent) -> bool {
+        match self {
+            Prefix::GoTo => key.code == KeyCode::Char('g') && key.modifiers == KeyModifiers::NONE,
+            Prefix::Leader => key.code == KeyCode::Char(' '),
         }
     }
 
@@ -452,6 +478,7 @@ mod tests {
         assert_eq!(
             row,
             [
+                "<?> help",
                 "<j/k> move",
                 "<r> refresh",
                 "<a> +activity",
@@ -525,20 +552,93 @@ mod tests {
         );
     }
 
+    /// The ribbons of `keys` in the order they leave as the row narrows.
+    fn departures(keys: &Keys) -> Vec<String> {
+        let mut shown = ribbons(&offered(keys, 400, &palette()));
+        let mut left = Vec::new();
+        for cols in (0..400).rev() {
+            let now = ribbons(&offered(keys, cols, &palette()));
+            left.extend(shown.iter().filter(|r| !now.contains(r)).cloned());
+            shown = now;
+        }
+        left
+    }
+
     #[test]
-    fn a_narrow_footer_drops_hints_by_rank_and_keeps_the_ones_with_none() {
-        let keys = Keys::new()
-            .motion("j/k", "move")
-            .act("r", "refresh")
-            .act("a", "+activity")
-            .act("c", "+note");
-        let wide = ribbons(&offered(&keys, 200, &palette()));
-        assert!(wide.contains(&"<c> +note".to_string()));
-        let narrow = ribbons(&offered(&keys, 60, &palette()));
-        assert!(narrow.contains(&"<j/k> move".to_string()), "{narrow:?}");
-        assert!(narrow.contains(&"<g> go to".to_string()), "{narrow:?}");
-        assert!(!narrow.contains(&"<c> +note".to_string()), "{narrow:?}");
-        assert!(narrow.contains(&"<r> refresh".to_string()), "{narrow:?}");
+    fn a_narrow_footer_lets_actions_leave_first_then_motions_and_closing_keys_then_the_prefixes() {
+        let leader = format!("<{}> leader", palette().glyphs().key_space);
+        assert_eq!(
+            departures(&keys()),
+            [
+                "<a> +activity",
+                "<r> refresh",
+                "<q> quit",
+                "<:> cmd",
+                "<j/k> move",
+                &leader,
+                "<g> go to",
+            ]
+        );
+    }
+
+    #[test]
+    fn help_never_leaves_a_footer_at_rest() {
+        let row = ribbons(&offered(&keys(), 12, &palette()));
+        assert_eq!(row, ["<?> help"]);
+        let owned = Keys::owned().act("enter", "set").always("esc", "cancel");
+        assert!(!text(&offered(&owned, 200, &palette())).contains("help"));
+    }
+
+    #[test]
+    fn the_leader_leaves_before_go_to() {
+        let row = ribbons(&offered(&home().keys(), 30, &palette()));
+        assert_eq!(row, ["<?> help", "<g> go to"]);
+    }
+
+    /// The narrowest terminal the screen is drawn in.
+    const NARROWEST: usize = 40;
+
+    /// A declaration of every kind of key at once, each label long, so the
+    /// row it draws is wider than any screen's.
+    fn every_kind_of_key(keys: Keys) -> Keys {
+        let long = "a label longer than the narrowest row is wide";
+        keys.mode("INSERT")
+            .motion("j/k", long)
+            .motion("[/]", long)
+            .motion("n/N", long)
+            .act("enter", long)
+            .act_if(false, "x", long)
+            .always(":", long)
+            .always("q", long)
+            .always("esc", long)
+    }
+
+    #[test]
+    fn every_footer_fits_the_narrowest_terminal_whatever_its_screen_declares() {
+        let fits = |line: Line<'_>, what: &str| {
+            assert!(
+                line.width() <= NARROWEST,
+                "{what} is {} cells: {}",
+                line.width(),
+                text(&line)
+            );
+        };
+        for keys in [Keys::new(), Keys::owned(), Keys::search()] {
+            fits(
+                offered(&every_kind_of_key(keys), NARROWEST, &palette()),
+                "every kind of key",
+            );
+        }
+        for kind in ScreenKind::ALL {
+            let screen = Screen::new(kind);
+            fits(offered(&screen.keys(), NARROWEST, &palette()), kind.title());
+            for prefix in [Prefix::GoTo, Prefix::Leader] {
+                fits(
+                    pending(prefix, &screen, NARROWEST, &palette()),
+                    prefix.word(),
+                );
+            }
+        }
     }
 
     #[test]
@@ -549,7 +649,7 @@ mod tests {
             .act("a", "+activity");
         let line = offered(&keys, 200, &palette());
         let row = ribbons(&line);
-        assert_eq!(&row[..3], ["<r> refresh", "<x> drop", "<a> +activity"]);
+        assert_eq!(&row[1..4], ["<r> refresh", "<x> drop", "<a> +activity"]);
         let drop = line
             .spans
             .iter()

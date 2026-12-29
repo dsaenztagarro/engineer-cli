@@ -470,7 +470,7 @@ impl Progress {
                 frame,
                 area,
                 "declare a target — hours",
-                Span::from(format!("{label}  →  {buf}█ h/wk   (⏎ declare · Esc back)")),
+                Span::from(format!("{label}  →  {buf}█ h/wk")),
                 palette,
             ),
             None => {}
@@ -701,7 +701,7 @@ fn edit_line(reading: &ProgressReading, buf: &str, palette: &Palette) -> Line<'s
         Span::raw(reading.target.scope.name().to_lowercase()),
         Span::styled(" → ".to_string(), palette.muted()),
         Span::styled(format!("{buf}█"), Style::default().fg(palette.accent())),
-        Span::styled(" h/wk  (⏎ save · Esc cancel)".to_string(), palette.muted()),
+        Span::styled(" h/wk".to_string(), palette.muted()),
     ])
 }
 

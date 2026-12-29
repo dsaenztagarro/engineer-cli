@@ -3,7 +3,6 @@
 use crossterm::event::{Event, KeyCode, KeyEventKind, KeyModifiers};
 
 use crate::app::action::{Action, BooksFilter};
-use crate::app::footer::Prefix;
 use crate::app::screens::{Screen, ScreenKind, ScreenMode};
 use crate::app::App;
 
@@ -30,6 +29,10 @@ pub fn translate(app: &mut App, ev: Event) -> Option<Action> {
         };
     }
 
+    if let Some(prefix) = app.pending.take() {
+        return prefix.complete(key, &app.current);
+    }
+
     if let Some(action) = app.current.intercept_key(key) {
         return Some(action);
     }
@@ -38,19 +41,14 @@ pub fn translate(app: &mut App, ev: Event) -> Option<Action> {
         return Some(Action::DismissNotification);
     }
 
-    if let Some(prefix) = app.pending.take() {
-        return prefix.complete(key, &app.current);
+    let keys = app.current.keys();
+    if let Some(prefix) = keys.begins(key) {
+        app.pending = Some(prefix);
+        return None;
     }
 
     match (key.code, key.modifiers) {
-        (KeyCode::Char(' '), _) => {
-            app.pending = Some(Prefix::Leader);
-            None
-        }
-        (KeyCode::Char('g'), KeyModifiers::NONE) => {
-            app.pending = Some(Prefix::GoTo);
-            None
-        }
+        (KeyCode::Char('?'), _) if !keys.answers_help() => screen_key(app, key),
         (KeyCode::Char(':'), _) => {
             app.command_buffer = Some(String::new());
             Some(Action::CommandBegin)
@@ -386,6 +384,7 @@ fn refresh_for(kind: ScreenKind) -> Action {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::app::footer::Prefix;
     use cli_ui::{Level, Notification};
     use crossterm::event::KeyEvent;
 
@@ -529,6 +528,91 @@ mod tests {
         press(&mut app, KeyCode::Char('g'));
         assert!(press(&mut app, KeyCode::Esc).is_none());
         assert_eq!(app.pending, None);
+    }
+
+    #[tokio::test]
+    async fn a_field_picker_or_prompt_begins_no_prefix() {
+        let mut app = app_on(ScreenKind::BookDetail);
+        app.handle(Action::BeginEditPage).await;
+        assert!(!app.current.keys().text().contains("go to"));
+        press(&mut app, KeyCode::Char('g'));
+        assert_eq!(app.pending, None, "g is not a prefix at the prompt");
+        assert!(
+            !matches!(
+                press(&mut app, KeyCode::Char('h')),
+                Some(Action::Goto(ScreenKind::Home))
+            ),
+            "g then h does not leave the prompt"
+        );
+        press(&mut app, KeyCode::Char(' '));
+        assert_eq!(app.pending, None, "space is not the leader at the prompt");
+    }
+
+    #[tokio::test]
+    async fn a_waiting_prefix_takes_the_next_key_before_the_screen_does() {
+        let mut app = app_on(ScreenKind::Timer);
+        app.handle(Action::TimerLoaded(Box::new(
+            serde_json::from_value(serde_json::json!({
+                "running": true, "bound": true, "paused": false,
+                "label": "consensus", "elapsed_seconds": 60,
+            }))
+            .unwrap(),
+        )))
+        .await;
+        assert!(matches!(
+            press(&mut app, KeyCode::Char(' ')),
+            Some(Action::TimerPauseResume)
+        ));
+        press(&mut app, KeyCode::Char('g'));
+        assert_eq!(app.pending, Some(Prefix::GoTo));
+        assert!(
+            press(&mut app, KeyCode::Char(' ')).is_none(),
+            "space completes nothing after g, so it does not pause"
+        );
+        assert_eq!(app.pending, None, "and the prefix is dropped");
+    }
+
+    #[test]
+    fn a_waiting_prefix_takes_esc_before_a_notification_does() {
+        let mut app = app_on(ScreenKind::Books);
+        press(&mut app, KeyCode::Char('g'));
+        app.show(Notification::new(Level::Info, "saved"));
+        assert!(press(&mut app, KeyCode::Esc).is_none(), "esc cancels g");
+        assert_eq!(app.pending, None);
+        assert!(app.notification.is_some(), "the notification stays");
+        assert!(matches!(
+            press(&mut app, KeyCode::Esc),
+            Some(Action::DismissNotification)
+        ));
+    }
+
+    #[test]
+    fn a_key_that_completes_nothing_drops_the_prefix_and_does_nothing_else() {
+        let mut app = app_on(ScreenKind::Home);
+        press(&mut app, KeyCode::Char('g'));
+        assert!(
+            press(&mut app, KeyCode::Char('q')).is_some(),
+            "q completes g"
+        );
+        press(&mut app, KeyCode::Char(' '));
+        assert!(
+            press(&mut app, KeyCode::Char('?')).is_none(),
+            "? is not a completion of the leader, so it shows no help"
+        );
+        assert_eq!(app.pending, None);
+    }
+
+    #[test]
+    fn help_answers_where_the_footer_offers_it() {
+        let mut home = app_on(ScreenKind::Home);
+        assert!(home.current.keys().text().contains("<?> help"));
+        assert!(matches!(
+            press(&mut home, KeyCode::Char('?')),
+            Some(Action::Notify { .. })
+        ));
+        let mut login = app_on(ScreenKind::Login);
+        assert!(!login.current.keys().text().contains("help"));
+        assert!(press(&mut login, KeyCode::Char('?')).is_none());
     }
 
     #[test]

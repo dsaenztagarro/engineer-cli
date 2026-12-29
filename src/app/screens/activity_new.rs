@@ -178,11 +178,6 @@ impl ActivityNew {
             ])
             .split(inner);
 
-        let mode = match self.mode {
-            ScreenMode::Normal => "NORMAL",
-            ScreenMode::Insert => "INSERT",
-        };
-
         for (i, name) in FIELDS.iter().enumerate() {
             let value = match i {
                 0 => self.title.value(),
@@ -223,24 +218,16 @@ impl ActivityNew {
             };
             frame.render_widget(Paragraph::new(body).block(block), chunks[i]);
         }
-
-        let footer_text = format!(
-            "-- {} --     j/k field · i edit · Esc normal · :w / <Space>s submit",
-            mode
-        );
-        frame.render_widget(
-            Paragraph::new(Line::from(Span::styled(footer_text, palette.muted()))),
-            chunks[4],
-        );
     }
 
     pub fn keys(&self) -> Keys {
         if matches!(self.mode, ScreenMode::Insert) {
-            return Keys::insert().always("esc", "leave");
+            return Keys::owned().mode("INSERT").always("esc", "leave");
         }
         Keys::new()
             .motion("j/k", "field")
             .act("i", "edit")
+            .act(":w", "submit")
             .always("esc", "back")
     }
 }

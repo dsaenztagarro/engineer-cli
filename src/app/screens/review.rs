@@ -579,10 +579,6 @@ impl Review {
                     palette.muted(),
                 ),
             ]));
-            lines.push(Line::from(Span::styled(
-                "press ↵ to start the sitting",
-                palette.muted(),
-            )));
         }
 
         lines.push(Line::from(""));
@@ -629,8 +625,6 @@ impl Review {
                     ),
                     palette.muted(),
                 )),
-                Line::from(""),
-                Line::from(Span::styled("press ↵ or Esc to return", palette.muted())),
             ];
             frame.render_widget(Paragraph::new(lines).block(block), area);
             return;

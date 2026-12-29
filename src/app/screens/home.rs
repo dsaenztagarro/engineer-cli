@@ -157,7 +157,6 @@ impl Home {
                         .fg(palette.text_secondary())
                         .add_modifier(Modifier::BOLD),
                 ),
-                Span::styled("   ⎵ t start", palette.muted()),
             ]),
         };
         frame.render_widget(

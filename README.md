@@ -95,9 +95,9 @@ Between the header and the body, the row of views names the top-level places, Ho
 | `g g` / `G` | the top / bottom of a list |
 | `<Space>` | the leader: `1` home, `2` books, `3` progress, `t` timer, `a` new activity, `A` activities, `R` review, `n` notes, `c` quick note, `s` save the form |
 | `:` | the command line |
-| `?` | a one-line reminder of these keys |
+| `?` | a one-line reminder of these keys, on any screen whose footer offers `<?> help` |
 
-Pressing `g` or `<Space>` leads the footer with that prefix and lists the keys that complete it; `Esc`, or any key that completes nothing, cancels it.
+Pressing `g` or `<Space>` leads the footer with that prefix and lists the keys that complete it; `Esc`, or any key that completes nothing, cancels it and does nothing else. In a field, a picker or a prompt neither is a prefix.
 
 ## How authentication works
 
