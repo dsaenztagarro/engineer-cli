@@ -29,10 +29,10 @@ Every read the TUI shows also exists as a non-interactive one-shot, and every ve
 1. **A machine form and a pipe form.** `--json` emits a stable object. The bare/`status` form emits a **stable, field-ordered plain line** whose column order never changes and which uses `-` placeholders for absent fields, so `awk`/`cut` scripts do not break. Where a status-bar reduction makes sense, a `--short` form carries it (`short_status`).
 2. **TTY-detected output.** Colour is applied only on a terminal and never when piped, and a pipe never receives the icon-font form of a glyph.
 3. **`NO_COLOR`-respecting.** `NO_COLOR` turns colour off and moves nothing else.
-
-Whether to colour and which glyph form to draw are each decided once, from their own inputs, and reach every painter as one value; no verb tests the terminal, `NO_COLOR` or the locale again.
 4. **Meaningful exit codes.** Codes answer one question about the domain, not "did it print". The timer's answer *is it counting?* — `0` counting · `1` nothing running · `3` idle, reclaim pending · `4` not counting (paused / focus break). Write verbs exit `0` on success and `1` on refusal, with the reason on `stderr`.
 5. **Never a silent divergence from the screen.** The refusal a verb prints and the notify tile the screen shows for the same mistake are one spelling of one outcome.
+
+Whether to colour and which glyph form to draw are each decided once, from their own inputs, and reach every painter as one value; no verb tests the terminal, `NO_COLOR` or the locale again.
 
 The twin is half the feature, not a follow-up: a ticket that adds a read ships the screen, the `--json`, the plain line, the exit codes and the shared copy in one slice.
 Growth is additive — a new dimension is a new *field*, never a new shape; the offline write side added one `queued` flag to existing payloads rather than a second output format.
@@ -126,7 +126,7 @@ It copies the design checkout's committed set, stamps the first line with the fu
 It generates `src/ui/tokens.rs`: one `u8` per colour decision and one constant per glyph decision carrying its icon-font, Unicode and ASCII forms, never an option; a sequence carries its frames in each form.
 It refuses a glyph decision missing a form, and a form wider than one cell unless the decision is a sequence, because a mark with no form for the terminal that needs it draws nothing there, and a wide one moves what follows it on a row.
 The module fails the build when it disagrees with the set; hand-editing either generated file fails CI.
-`theme.rs` maps the application's names onto those decisions, and implements cli-ui's theme over them, so a shared widget paints this client's palette and draws its marks in the chosen form.
+`theme.rs` maps the application's names onto those decisions, and no other source file spells a colour index; it implements cli-ui's theme over them, so a shared widget paints this client's palette and draws its marks in the chosen form.
 Ink on a fill is `text-inverse` rather than ANSI black, because indices 0-15 are the user's theme's to redefine.
 
 ### A glyph is drawn in its icon-font form unless the config declares another, by cli-ui's rule
