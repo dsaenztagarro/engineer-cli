@@ -1642,6 +1642,28 @@ pub(crate) mod tests {
         assert_eq!(back, forward);
     }
 
+    fn footer_row(app: &mut App) -> String {
+        let mut terminal = Terminal::new(TestBackend::new(120, 12)).unwrap();
+        terminal.draw(|f| app.render(f)).unwrap();
+        let buffer = terminal.backend().buffer();
+        (0..120).map(|x| buffer[(x, 11)].symbol()).collect()
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn a_notification_takes_the_footer_row_while_it_lives() {
+        let (mut app, _rx) = test_app(Some("alice@example.com".into()));
+        app.notify(Level::Success, "note saved");
+        let row = footer_row(&mut app);
+        assert!(row.contains("note saved"), "{row}");
+        assert!(!row.contains("go to"), "{row}");
+
+        tokio::time::advance(Level::Success.ttl() + Duration::from_secs(1)).await;
+        app.expire_stale_notification();
+        let row = footer_row(&mut app);
+        assert!(row.contains("go to"), "{row}");
+        assert!(!row.contains("note saved"), "{row}");
+    }
+
     #[tokio::test]
     async fn g_prefix_then_unmapped_key_clears_without_acting() {
         let (mut app, _rx) = test_app(None);
