@@ -1,6 +1,6 @@
 # Release
 
-**Status:** Accepted · **Decision log:** not yet opened
+**Status:** Accepted · **Decision log:** [#234](https://github.com/dsaenztagarro/engineer-cli/issues/234)
 
 How the binary is built and shipped: the release workflow cargo-dist generates, and how it reaches the private dependency every build needs.
 
