@@ -3,7 +3,7 @@
 
 use crossterm::event::KeyEvent;
 use ratatui::layout::{Constraint, Direction, Layout, Rect};
-use ratatui::style::{Modifier, Style};
+use ratatui::style::Modifier;
 use ratatui::text::{Line, Span};
 use ratatui::widgets::{Cell, Paragraph, Row, Table, TableState};
 use ratatui::Frame;
@@ -15,11 +15,12 @@ use crate::app::footer::Keys;
 use crate::app::screens::ScreenKind;
 use crate::messages;
 use crate::queue::{self, view, Intent, IntentState, QueueStore, QueuedClient};
+use crate::ui::marks::CHOICE_POINTER;
 use crate::ui::panel::{render_panel_state, PanelFailure, PanelState};
 use crate::ui::theme::Palette;
 use cli_ui::Level;
+use cli_ui::Styles;
 use cli_ui::{bordered, Focus};
-use cli_ui::{Styles, Theme};
 
 use super::{notify_seam_error, open_queued, QueuePaths};
 
@@ -194,7 +195,7 @@ impl Queue {
         )
         .header(Row::new(vec![h_id, h_intent, h_target, h_age, h_state]).style(palette.emphasis()))
         .row_highlight_style(palette.selection())
-        .highlight_symbol("▌ ");
+        .highlight_symbol(CHOICE_POINTER);
         let mut state = TableState::default();
         state.select(Some(self.selected));
         frame.render_stateful_widget(table, chunks[0], &mut state);
@@ -224,15 +225,11 @@ impl Queue {
 
 fn intent_row(intent: &Intent, now: i64, palette: &Palette) -> Row<'static> {
     let r = view::row(intent, now);
+    let ink = palette.style_of(intent.state.mark().ink);
     let (state_text, state_style) = match &intent.state {
-        IntentState::Pending => (r.state.to_string(), Style::default().fg(palette.accent())),
-        IntentState::Diverged { .. } => (
-            r.state.to_string(),
-            Style::default()
-                .fg(palette.error())
-                .add_modifier(Modifier::BOLD),
-        ),
-        IntentState::Parked { reason } => (format!("{} · {reason}", r.state), palette.muted()),
+        IntentState::Pending => (r.state.to_string(), ink),
+        IntentState::Diverged { .. } => (r.state.to_string(), ink.add_modifier(Modifier::BOLD)),
+        IntentState::Parked { reason } => (format!("{} · {reason}", r.state), ink),
     };
     let row = Row::new(vec![
         Cell::from(r.id),
@@ -431,6 +428,45 @@ mod tests {
         feed(&mut s, &dead_api(), &tx, Action::QueueLoaded(vec![])).await;
         let text = render(&mut s);
         assert!(text.contains("everything synced"), "zero state: {text}");
+    }
+
+    #[tokio::test]
+    async fn a_pending_write_reads_in_its_queued_marks_ink() {
+        let (tx, _rx) = mpsc::unbounded_channel();
+        let paths = scratch_paths();
+        let store = store_at(&paths);
+        for at in ["2026-07-15T09:40:00Z", "2026-07-15T09:50:00Z"] {
+            store
+                .enqueue(IntentKind::TimerPause {
+                    at: at.parse().unwrap(),
+                })
+                .unwrap();
+        }
+        diverge_first(&store);
+        let mut s = screen(paths);
+        feed(
+            &mut s,
+            &dead_api(),
+            &tx,
+            Action::QueueLoaded(store.intents().unwrap()),
+        )
+        .await;
+
+        use ratatui::backend::TestBackend;
+        use ratatui::Terminal;
+        let palette = &crate::ui::theme::tests::coloured();
+        let mut terminal = Terminal::new(TestBackend::new(100, 24)).unwrap();
+        terminal.draw(|f| s.render(f, f.area(), palette)).unwrap();
+        let buffer = terminal.backend().buffer().clone();
+        let cells = buffer.content();
+        let text: Vec<&str> = cells.iter().map(|c| c.symbol()).collect();
+        let first = (0..text.len())
+            .find(|&i| text[i..].iter().take(7).copied().collect::<String>() == "pending")
+            .expect("a pending row renders");
+        assert_eq!(
+            cells[first].fg,
+            ratatui::style::Color::Indexed(crate::ui::tokens::NOTICE_WARNING)
+        );
     }
 
     #[tokio::test]
@@ -772,7 +808,7 @@ mod tests {
         assert!(out.is_none());
         assert!(
             recv_matching(&mut rx, |a| matches!(a, Action::Goto(ScreenKind::Timer))).await,
-            "⏎ routes to the shipped reconcile panel on the Timer screen"
+            "enter routes to the shipped reconcile panel on the Timer screen"
         );
     }
 

@@ -11,6 +11,7 @@ use crate::api::{ActivityCreate, ApiClient, FieldError};
 use crate::app::action::Action;
 use crate::app::footer::Keys;
 use crate::app::screens::{notify_seam_error, open_queued, QueuePaths, ScreenKind, ScreenMode};
+use crate::ui::marks::Severity;
 use crate::ui::theme::Palette;
 use cli_ui::Level;
 use cli_ui::{bordered, Focus};
@@ -194,7 +195,12 @@ impl ActivityNew {
             };
             let is_focus = i == self.focus;
             let err = self.errors.iter().find(|e| e.field == *name);
-            let title = format!(" {} {} ", name, if err.is_some() { "✗" } else { "" });
+            let failed = if err.is_some() {
+                Severity::Error.mark().text(palette)
+            } else {
+                ""
+            };
+            let title = format!(" {name} {failed} ");
             let block = Block::default()
                 .borders(Borders::ALL)
                 .border_style(if is_focus {
@@ -215,7 +221,7 @@ impl ActivityNew {
                     Span::raw(value.to_string()),
                     Span::raw("    "),
                     Span::styled(
-                        format!("⚠ {}", e.detail),
+                        format!("{} {}", Severity::Warn.mark().text(palette), e.detail),
                         ratatui::style::Style::default().fg(palette.error()),
                     ),
                 ])

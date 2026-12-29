@@ -10,6 +10,7 @@ use crate::app::action::Action;
 use crate::app::footer::Keys;
 use crate::messages;
 use crate::queue::WriteOutcome;
+use crate::ui::marks::{Severity, CHOICE_POINTER, CURSOR};
 use crate::ui::panel::{render_panel_state, PanelFailure, PanelState};
 use crate::ui::theme::Palette;
 use crate::ui::widgets;
@@ -268,7 +269,7 @@ impl BookDetail {
             header_lines.push(Line::from(vec![
                 Span::styled("set page → ", palette.emphasis()),
                 Span::raw(buf.clone()),
-                Span::styled("█", palette.muted()),
+                Span::styled(CURSOR, palette.muted()),
             ]));
         }
         frame.render_widget(
@@ -282,7 +283,7 @@ impl BookDetail {
             .iter()
             .map(|c| {
                 let mark = if c.done {
-                    "✓"
+                    Severity::Success.mark().text(palette)
                 } else if c.skipped {
                     "·"
                 } else {
@@ -315,7 +316,7 @@ impl BookDetail {
                 palette,
             ))
             .highlight_style(palette.selection())
-            .highlight_symbol("▌ ");
+            .highlight_symbol(CHOICE_POINTER);
         frame.render_stateful_widget(list, chunks[1], &mut self.state);
 
         if self.status_picker.is_some() {
@@ -342,7 +343,7 @@ impl BookDetail {
             .collect();
         let list = List::new(items)
             .highlight_style(palette.selection())
-            .highlight_symbol("▌ ");
+            .highlight_symbol(CHOICE_POINTER);
         if let Some(state) = self.status_picker.as_mut() {
             frame.render_stateful_widget(list, inner, state);
         }
@@ -456,6 +457,7 @@ fn centered(area: Rect, w: u16, h: u16) -> Rect {
 mod tests {
     use super::*;
     use crate::config::{Config, Environment};
+    use crate::ui::theme::tests::on_screen;
     use ratatui::backend::TestBackend;
     use ratatui::Terminal;
     use std::time::Duration;
@@ -560,7 +562,10 @@ mod tests {
         assert!(s.book.is_none(), "no book payload is invented on failure");
         let text = render_to_string(&mut s);
         assert!(
-            text.contains("✖ couldn't load the book"),
+            text.contains(&format!(
+                "{} couldn't load the book",
+                on_screen(Severity::Error.mark())
+            )),
             "loud Tier-2 failure: {text}"
         );
         assert!(text.contains("HTTP 500"), "names the reason: {text}");
@@ -587,7 +592,7 @@ mod tests {
             "a good read clears the Tier-2 failure"
         );
         assert!(
-            !render_to_string(&mut s).contains("✖"),
+            !render_to_string(&mut s).contains(on_screen(Severity::Error.mark())),
             "no failure glyph once loaded"
         );
     }

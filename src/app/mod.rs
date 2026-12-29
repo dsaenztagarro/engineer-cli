@@ -19,6 +19,7 @@ use crate::auth::TokenProvider;
 use crate::config::Config;
 use crate::editor::EditorOutcome;
 use crate::queue::{QueueStore, QueuedClient};
+use crate::ui::marks::QueueState;
 use crate::ui::theme::Palette;
 use cli_ui::{Level, Notification, Styles, Theme};
 
@@ -765,8 +766,13 @@ impl App {
         }
         if self.queued_writes > 0 {
             spans.push(ratatui::text::Span::styled(
-                format!(" ↑{}", self.queued_writes),
-                ratatui::style::Style::default().fg(self.palette.accent()),
+                format!(
+                    " {}{}",
+                    QueueState::Backlog.mark().text(&self.palette),
+                    self.queued_writes
+                ),
+                ratatui::style::Style::default()
+                    .fg(QueueState::Backlog.mark().colour(&self.palette)),
             ));
         }
         Some(spans)
@@ -777,6 +783,8 @@ impl App {
 pub(crate) mod tests {
     use super::*;
     use crate::config::{Config, Environment};
+    use crate::ui::marks::TimerState;
+    use crate::ui::theme::tests::on_screen;
     use ratatui::backend::TestBackend;
     use ratatui::Terminal;
 
@@ -1128,14 +1136,17 @@ pub(crate) mod tests {
         app.timer = Some(running_timer(272));
         app.timer_base = Some(Instant::now());
         let text = rendered_text(&mut app);
-        assert!(text.contains("● 04:32"), "{text}");
+        assert!(
+            text.contains(&format!("{} 04:32", on_screen(TimerState::Running.mark()))),
+            "{text}"
+        );
         assert!(text.contains("consensus"), "{text}");
     }
 
     #[tokio::test]
     async fn header_has_no_pill_without_a_timer() {
         let (mut app, _rx) = test_app(Some("alice@example.com".into()));
-        assert!(!rendered_text(&mut app).contains('●'));
+        assert!(!rendered_text(&mut app).contains(on_screen(TimerState::Running.mark())));
     }
 
     #[tokio::test]
@@ -1164,13 +1175,22 @@ pub(crate) mod tests {
             .await;
         assert!(app.timer_stale);
         let text = rendered_text(&mut app);
-        assert!(text.contains("● 04:32 consensus ~"), "{text}");
+        assert!(
+            text.contains(&format!(
+                "{} 04:32 consensus ~",
+                on_screen(TimerState::Running.mark())
+            )),
+            "{text}"
+        );
 
         app.handle(Action::TimerLoaded(Box::new(running_timer(272))))
             .await;
         assert!(!app.timer_stale);
         let text = rendered_text(&mut app);
-        assert!(text.contains("● 04:32"), "{text}");
+        assert!(
+            text.contains(&format!("{} 04:32", on_screen(TimerState::Running.mark()))),
+            "{text}"
+        );
         assert!(!text.contains("04:32 consensus ~"), "{text}");
     }
 
@@ -1181,9 +1201,12 @@ pub(crate) mod tests {
         app.timer_base = Some(Instant::now());
         app.queued_writes = 2;
         let text = rendered_text(&mut app);
-        assert!(text.contains("↑2"), "{text}");
+        assert!(
+            text.contains(&format!("{}2", on_screen(QueueState::Backlog.mark()))),
+            "{text}"
+        );
         app.queued_writes = 0;
-        assert!(!rendered_text(&mut app).contains('↑'));
+        assert!(!rendered_text(&mut app).contains(on_screen(QueueState::Backlog.mark())));
     }
 
     #[tokio::test]
@@ -1196,7 +1219,10 @@ pub(crate) mod tests {
         app.timer = Some(running_timer(272));
         app.timer_base = Some(Instant::now());
         let text = rendered_text(&mut app);
-        assert!(text.contains("● 04:32"), "{text}");
+        assert!(
+            text.contains(&format!("{} 04:32", on_screen(TimerState::Running.mark()))),
+            "{text}"
+        );
         assert!(text.contains("diverged"), "{text}");
 
         app.queue_diverged = false;
@@ -1788,7 +1814,10 @@ pub(crate) mod tests {
             .iter()
             .map(|c| c.symbol())
             .collect();
-        assert!(text.contains("● 04:32"), "{text}");
+        assert!(
+            text.contains(&format!("{} 04:32", on_screen(TimerState::Running.mark()))),
+            "{text}"
+        );
         assert!(!text.contains("consensus"), "{text}");
     }
 

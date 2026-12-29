@@ -5,7 +5,7 @@ use jiff::{ToSpan, Zoned};
 
 use crossterm::event::{KeyCode, KeyEvent};
 use ratatui::layout::Rect;
-use ratatui::style::{Color, Style};
+use ratatui::style::Style;
 use ratatui::text::{Line, Span};
 use ratatui::widgets::Paragraph;
 use ratatui::Frame;
@@ -18,6 +18,7 @@ use crate::app::action::Action;
 use crate::app::footer::Keys;
 use crate::messages;
 use crate::queue::WriteOutcome;
+use crate::ui::marks::{ItemState, QueueState, CHOICE_POINTER, CURSOR};
 use crate::ui::panel::{render_panel_state, PanelFailure, PanelState};
 use crate::ui::theme::Palette;
 use crate::ui::widgets;
@@ -627,7 +628,7 @@ fn input_line(input: &Input, data: &WeekData, palette: &Palette) -> Line<'static
         ),
         Span::styled(format!(" {label}  "), palette.muted()),
         Span::raw(input.buf().to_string()),
-        Span::styled("█", Style::default().fg(palette.accent())),
+        Span::styled(CURSOR, Style::default().fg(palette.accent())),
     ])
 }
 
@@ -637,11 +638,17 @@ fn provisional_row(
     selected: bool,
     palette: &Palette,
 ) -> Line<'static> {
-    let marker = if selected { "▌ " } else { "  " };
+    let marker = if selected { CHOICE_POINTER } else { "  " };
     Line::from(vec![
         Span::styled(marker, Style::default().fg(palette.accent())),
-        Span::styled("◔ ", Style::default().fg(palette.accent())),
-        Span::raw(format!("{}  ", super::pad_or_truncate(title, title_w))),
+        Span::styled(
+            format!("{} ", QueueState::Queued.mark().text(palette)),
+            Style::default().fg(QueueState::Queued.mark().colour(palette)),
+        ),
+        Span::raw(format!(
+            "{}  ",
+            super::pad_or_truncate(title, title_w, palette)
+        )),
         Span::styled("queued", palette.muted()),
     ])
 }
@@ -684,9 +691,9 @@ fn plan_row(
 ) -> Line<'static> {
     let state = item.retro_state();
     let color = if live {
-        palette.notice_success()
+        ItemState::Live.mark().colour(palette)
     } else {
-        state_color(state, palette)
+        palette.ink(state.ink())
     };
     let logged = item.logged_minutes.unwrap_or(0);
     let planned = item.size_minutes.unwrap_or(0);
@@ -699,19 +706,22 @@ fn plan_row(
     };
 
     let (marker, marker_color) = if live {
-        ("● ", palette.notice_success())
+        (
+            format!("{} ", ItemState::Live.mark().text(palette)),
+            ItemState::Live.mark().colour(palette),
+        )
     } else if selected {
-        ("▌ ", palette.accent())
+        (CHOICE_POINTER.to_string(), palette.accent())
     } else {
-        ("  ", palette.accent())
+        ("  ".to_string(), palette.accent())
     };
     let kind = item.kind.as_deref().unwrap_or("");
     let mut spans: Vec<Span<'static>> = vec![
-        Span::styled(marker.to_string(), Style::default().fg(marker_color)),
-        Span::styled(super::pad_or_truncate(kind, 8), palette.muted()),
+        Span::styled(marker, Style::default().fg(marker_color)),
+        Span::styled(super::pad_or_truncate(kind, 8, palette), palette.muted()),
         Span::raw(format!(
             " {}  ",
-            super::pad_or_truncate(&item.title, title_w)
+            super::pad_or_truncate(&item.title, title_w, palette)
         )),
     ];
     spans.extend(widgets::pace_bar(
@@ -738,27 +748,23 @@ fn live_pill(palette: &Palette) -> Span<'static> {
         " live ",
         Style::default()
             .fg(palette.text_inverse())
-            .bg(palette.notice_success()),
+            .bg(ItemState::Live.mark().colour(palette)),
     )
 }
 
 fn plan_pill(state: PlanState, palette: &Palette) -> Span<'static> {
-    let (label, bg) = match state {
-        PlanState::Done => (" done ", palette.notice_success()),
-        PlanState::Live => (" live ", palette.accent()),
-        PlanState::Hold => (" hold ", palette.notice_warning()),
-        PlanState::Untouched => (" untouched ", palette.text_secondary()),
+    let label = match state {
+        PlanState::Done => " done ",
+        PlanState::Live => " live ",
+        PlanState::Hold => " hold ",
+        PlanState::Untouched => " untouched ",
     };
-    Span::styled(label, Style::default().fg(palette.text_inverse()).bg(bg))
-}
-
-fn state_color(state: PlanState, palette: &Palette) -> Color {
-    match state {
-        PlanState::Done => palette.notice_success(),
-        PlanState::Live => palette.accent(),
-        PlanState::Hold => palette.notice_warning(),
-        PlanState::Untouched => palette.text_secondary(),
-    }
+    Span::styled(
+        label,
+        Style::default()
+            .fg(palette.text_inverse())
+            .bg(palette.ink(state.ink())),
+    )
 }
 
 fn summary_line(data: &WeekData, palette: &Palette) -> Line<'static> {
@@ -790,8 +796,8 @@ fn retro_lines(
     )];
     if queued && !body.is_empty() {
         header.push(Span::styled(
-            "  ◔ queued",
-            Style::default().fg(palette.accent()),
+            format!("  {} queued", QueueState::Queued.mark().text(palette)),
+            Style::default().fg(QueueState::Queued.mark().colour(palette)),
         ));
     }
     let mut lines = vec![Line::from(""), Line::from(header)];
@@ -841,6 +847,8 @@ fn fmt_hm(minutes: u32) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::ui::marks::{Severity, TimerState};
+    use crate::ui::theme::tests::on_screen;
 
     fn sample() -> WeekData {
         serde_json::from_value(serde_json::json!({
@@ -1012,8 +1020,8 @@ mod tests {
         let palette = &crate::ui::theme::tests::coloured();
         let data = sample();
         let item = data.items().next().unwrap();
-        assert!(spans_text(&plan_row(item, 24, true, false, palette)).starts_with('▌'));
-        assert!(!spans_text(&plan_row(item, 24, false, false, palette)).starts_with('▌'));
+        assert!(spans_text(&plan_row(item, 24, true, false, palette)).starts_with(CHOICE_POINTER));
+        assert!(!spans_text(&plan_row(item, 24, false, false, palette)).starts_with(CHOICE_POINTER));
     }
 
     #[test]
@@ -1023,7 +1031,7 @@ mod tests {
         let item = data.items().next().unwrap();
         let text = spans_text(&plan_row(item, 24, true, true, palette));
         assert!(
-            text.starts_with('●'),
+            text.starts_with(on_screen(TimerState::Running.mark())),
             "the live marker wins the column: {text}"
         );
         assert!(text.contains("live"), "{text}");
@@ -1073,7 +1081,10 @@ mod tests {
             "{written}"
         );
         assert!(written.contains("Read the paper first"), "{written}");
-        assert!(!written.contains("◔ queued"), "a stored note is not queued");
+        assert!(
+            !written.contains(&format!("{} queued", on_screen(QueueState::Queued.mark()))),
+            "a stored note is not queued"
+        );
 
         let blank = retro_text(&empty(), None);
         assert!(blank.contains("No reflection yet."), "{blank}");
@@ -1083,7 +1094,10 @@ mod tests {
     #[test]
     fn retro_band_marks_a_queued_reflection() {
         let text = retro_text(&sample(), Some("Next week: read the paper first."));
-        assert!(text.contains("◔ queued"), "{text}");
+        assert!(
+            text.contains(&format!("{} queued", on_screen(QueueState::Queued.mark()))),
+            "{text}"
+        );
         assert!(text.contains("Next week: read the paper first."), "{text}");
         assert!(
             !text.contains("Read the paper first, build second"),
@@ -1150,7 +1164,10 @@ mod tests {
         assert!(w.data.is_none(), "no blank board is invented on failure");
         let text = render_text(&mut w);
         assert!(
-            text.contains("✖ couldn't load the week"),
+            text.contains(&format!(
+                "{} couldn't load the week",
+                on_screen(Severity::Error.mark())
+            )),
             "loud Tier-2 failure: {text}"
         );
         assert!(text.contains("HTTP 500"), "names the reason: {text}");
@@ -1169,7 +1186,7 @@ mod tests {
             .await;
         assert!(w.failure.is_none(), "a good read clears the Tier-2 failure");
         assert!(
-            !render_text(&mut w).contains("✖"),
+            !render_text(&mut w).contains(on_screen(Severity::Error.mark())),
             "no failure glyph once loaded"
         );
     }
@@ -1538,7 +1555,10 @@ mod tests {
         )
         .await;
         let text = render_text(&mut w);
-        assert!(text.contains('◔'), "the queued marker shows: {text}");
+        assert!(
+            text.contains(on_screen(QueueState::Queued.mark())),
+            "the queued marker shows: {text}"
+        );
         assert!(text.contains("one systems paper"), "{text}");
         assert!(text.contains("queued"), "{text}");
     }
@@ -1899,12 +1919,15 @@ mod tests {
         )
         .await;
         let text = render_text(&mut w);
-        assert!(text.contains('●'), "the live marker renders: {text}");
+        assert!(
+            text.contains(on_screen(TimerState::Running.mark())),
+            "the live marker renders: {text}"
+        );
         assert!(text.contains("live"), "{text}");
         w.handle(Action::TimerLoaded(Box::default()), &api, &tx)
             .await;
         assert!(
-            !render_text(&mut w).contains('●'),
+            !render_text(&mut w).contains(on_screen(TimerState::Running.mark())),
             "a stopped clock clears the live marker"
         );
     }
@@ -2040,7 +2063,10 @@ mod tests {
         )
         .await;
         let text = render_text(&mut w);
-        assert!(text.contains("◔ queued"), "the queued marker shows: {text}");
+        assert!(
+            text.contains(&format!("{} queued", on_screen(QueueState::Queued.mark()))),
+            "the queued marker shows: {text}"
+        );
         assert!(text.contains("Next week: read the paper first."), "{text}");
     }
 }

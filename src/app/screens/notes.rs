@@ -14,6 +14,7 @@ use crate::app::action::Action;
 use crate::app::footer::Keys;
 use crate::messages;
 use crate::queue::WriteOutcome;
+use crate::ui::marks::{Severity, CHOICE_POINTER};
 use crate::ui::panel::{render_panel_state, PanelFailure, PanelState};
 use crate::ui::search::{self, SearchBox};
 use crate::ui::theme::Palette;
@@ -425,7 +426,7 @@ impl Notes {
         let list = List::new(items)
             .block(block)
             .highlight_style(palette.selection())
-            .highlight_symbol("▌ ");
+            .highlight_symbol(CHOICE_POINTER);
         frame.render_stateful_widget(list, area, &mut self.state);
     }
 
@@ -444,7 +445,10 @@ impl Notes {
         }
         if self.delete_armed {
             lines.push(Line::from(Span::styled(
-                "✖ delete (permanent) — X again to confirm, cannot be undone",
+                format!(
+                    "{} delete (permanent) — X again to confirm, cannot be undone",
+                    Severity::Error.mark().text(palette)
+                ),
                 Style::default()
                     .fg(palette.error())
                     .add_modifier(Modifier::BOLD),
@@ -585,6 +589,7 @@ fn note_list_item(note: &Note, query: &str, palette: &Palette) -> ListItem<'stat
 mod tests {
     use super::*;
     use crate::config::{Config, Environment};
+    use crate::ui::theme::tests::on_screen;
     use tokio::sync::mpsc;
 
     fn setup() -> (Notes, ApiClient, mpsc::UnboundedSender<Action>) {
@@ -703,7 +708,10 @@ mod tests {
         assert!(s.items.is_empty(), "no rows are invented on failure");
         let text = render_notes(&mut s);
         assert!(
-            text.contains("✖ couldn't load notes"),
+            text.contains(&format!(
+                "{} couldn't load notes",
+                on_screen(Severity::Error.mark())
+            )),
             "loud failure: {text}"
         );
         assert!(text.contains("HTTP 500"), "names the reason: {text}");
@@ -719,7 +727,10 @@ mod tests {
         feed(&mut s, &api, &tx, Action::NotesLoaded(vec![])).await;
         let text = render_notes(&mut s);
         assert!(text.contains("No notes yet"), "calm empty: {text}");
-        assert!(!text.contains("✖"), "no failure glyph: {text}");
+        assert!(
+            !text.contains(on_screen(Severity::Error.mark())),
+            "no failure glyph: {text}"
+        );
     }
 
     #[tokio::test]
@@ -736,7 +747,7 @@ mod tests {
         )
         .await;
         assert!(s.failure.is_none(), "a good read clears the Tier-2 failure");
-        assert!(!render_notes(&mut s).contains("✖"));
+        assert!(!render_notes(&mut s).contains(on_screen(Severity::Error.mark())));
     }
 
     #[tokio::test]

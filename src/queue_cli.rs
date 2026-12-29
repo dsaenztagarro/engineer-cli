@@ -8,6 +8,7 @@ use crate::api::{ApiClient, ApiError, Timer};
 use crate::auth::TokenProvider;
 use crate::config::Config;
 use crate::queue::{self, view, Intent, IntentState, QueueStore, Resolution, Resolved};
+use crate::ui::marks::QueueState;
 use crate::ui::theme::{paint, Ink, Palette};
 
 #[derive(Args)]
@@ -130,7 +131,7 @@ async fn dispatch(
     editor: &str,
 ) -> Result<Outcome, ApiError> {
     Ok(match cmd {
-        None => read(store, json, palette),
+        None => read(store, json, palette, jiff::Timestamp::now().as_second()),
         Some(QueueCmd::Sync) => sync(api, store, json, palette).await,
         Some(QueueCmd::Resolve {
             id,
@@ -154,12 +155,11 @@ async fn dispatch(
     })
 }
 
-fn read(store: &QueueStore, json: bool, palette: Palette) -> Outcome {
+fn read(store: &QueueStore, json: bool, palette: Palette, now: i64) -> Outcome {
     let intents = match store.intents() {
         Ok(intents) => intents,
         Err(e) => return Outcome::fail(e.to_string()),
     };
-    let now = jiff::Timestamp::now().as_second();
     let code = exit_for(&intents);
 
     if json {
@@ -181,11 +181,7 @@ fn read(store: &QueueStore, json: bool, palette: Palette) -> Outcome {
     )];
     for i in &intents {
         let r = view::row(i, now);
-        let state = match &i.state {
-            IntentState::Pending => paint(r.state, Ink::Accent, palette),
-            IntentState::Diverged { .. } => paint(r.state, Ink::Danger, palette),
-            IntentState::Parked { .. } => paint(r.state, Ink::Muted, palette),
-        };
+        let state = paint(r.state, i.state.mark().ink, palette);
         out.push(format!(
             "{:<5} {:<8} {:<12} {:<6} {state}",
             r.id, r.intent, r.target, r.age,
@@ -204,13 +200,12 @@ fn read(store: &QueueStore, json: bool, palette: Palette) -> Outcome {
             } else {
                 format!("{title} — {detail}")
             };
-            out.push(paint(
+            out.push(QueueState::Diverged.labelled(
                 &format!(
-                    "✗ #{} {} diverged ({status}) — {objection}",
+                    "#{} {} diverged ({status}) — {objection}",
                     i.id,
                     i.kind.word()
                 ),
-                Ink::Danger,
                 palette,
             ));
             out.push(paint(
@@ -308,7 +303,7 @@ async fn sync(api: &ApiClient, store: &QueueStore, json: bool, palette: Palette)
     let line = if report.diverged {
         format!(
             "{} — the server disagrees; {} replayed · {} still queued behind the choice",
-            paint("✗ diverged", Ink::Danger, palette),
+            QueueState::Diverged.labelled("diverged", palette),
             report.replayed,
             report.remaining
         )
@@ -322,7 +317,7 @@ async fn sync(api: &ApiClient, store: &QueueStore, json: bool, palette: Palette)
     } else if report.replayed > 0 {
         format!(
             "{} — {} replayed",
-            paint("✓ synced", Ink::Success, palette),
+            QueueState::Synced.labelled("synced", palette),
             report.replayed
         )
     } else {
@@ -405,7 +400,7 @@ async fn resolve_cmd(
     let mut line = match resolved {
         Resolved::SwitchedToLocal => format!(
             "{} kept local — the server stopped & saved its session; yours took over",
-            paint("✓", Ink::Success, palette)
+            QueueState::Synced.mark().painted(palette)
         ),
         Resolved::SegmentWritten {
             segment_id,
@@ -413,11 +408,11 @@ async fn resolve_cmd(
             ..
         } => format!(
             "{} kept — {minutes}m written (segment {segment_id}); nothing lost",
-            paint("✓", Ink::Success, palette)
+            QueueState::Synced.mark().painted(palette)
         ),
         Resolved::Parked { count } => format!(
             "{} took server — {count} intent{} parked for review, nothing deleted",
-            paint("✓", Ink::Success, palette),
+            QueueState::Synced.mark().painted(palette),
             if count == 1 { "" } else { "s" }
         ),
     };
@@ -485,12 +480,12 @@ async fn edit_cmd(
     let line = if still_diverged {
         format!(
             "{} edited, but the server still refuses — diverged again; edit once more, or --drop/--skip",
-            paint("✗", Ink::Danger, palette)
+            QueueState::Diverged.mark().painted(palette)
         )
     } else {
         format!(
             "{} edited — the corrected {} replayed ({replayed} landed)",
-            paint("✓", Ink::Success, palette),
+            QueueState::Synced.mark().painted(palette),
             updated.kind.word()
         )
     };
@@ -532,7 +527,7 @@ async fn drop_cmd(
     }
     let mut line = format!(
         "{} dropped — the queued {} left the queue; nothing was written",
-        paint("✓", Ink::Success, palette),
+        QueueState::Synced.mark().painted(palette),
         dropped.kind.word()
     );
     if let Some(n) = replayed.filter(|n| *n > 0) {
@@ -566,7 +561,7 @@ async fn skip_cmd(
     }
     let mut line = format!(
         "{} skipped — the {} stays in the queue (parked), nothing lost",
-        paint("✓", Ink::Success, palette),
+        QueueState::Synced.mark().painted(palette),
         skipped.kind.word()
     );
     if let Some(n) = replayed.filter(|n| *n > 0) {
@@ -579,7 +574,7 @@ async fn skip_cmd(
 mod tests {
     use super::*;
     use crate::queue::IntentKind;
-    use crate::ui::theme::tests::{coloured, piped};
+    use crate::ui::theme::tests::{coloured, drawn, piped};
     use url::Url;
     use wiremock::matchers::{method, path};
     use wiremock::{Mock, MockServer, ResponseTemplate};
@@ -633,16 +628,17 @@ mod tests {
     }
 
     #[test]
-    fn a_diverged_intent_reads_in_the_danger_token_and_a_pending_one_does_not() {
+    fn a_diverged_intent_reads_in_the_danger_token_and_a_pending_one_in_the_queued_marks_amber() {
         let dir = scratch();
         let store = seeded(&dir, 2);
         diverge_first(&store);
 
-        let danger = format!("\x1b[38;5;{}m", crate::ui::tokens::ERROR);
-        let out = read(&store, false, coloured()).out;
+        let danger = format!("\x1b[38;5;{}mdiverged", crate::ui::tokens::ERROR);
+        let amber = format!("\x1b[38;5;{}mpending", crate::ui::tokens::NOTICE_WARNING);
+        let out = read(&store, false, coloured(), 0).out;
         let (diverged, pending) = (&out[1], &out[2]);
         assert!(diverged.contains(&danger), "{diverged:?}");
-        assert!(!pending.contains(&danger), "{pending:?}");
+        assert!(pending.contains(&amber), "{pending:?}");
     }
 
     fn resolve_keep(id: u64, keep: &str) -> QueueCmd {
@@ -778,7 +774,13 @@ mod tests {
         .await
         .unwrap();
         assert_eq!(outcome.code, 0);
-        assert_eq!(outcome.out, vec!["✓ synced — 2 replayed"]);
+        assert_eq!(
+            outcome.out,
+            vec![format!(
+                "{} synced — 2 replayed",
+                drawn(QueueState::Synced.mark())
+            )]
+        );
         assert!(store.intents().unwrap().is_empty());
     }
 
@@ -1551,5 +1553,49 @@ mod tests {
             .await
             .unwrap();
         assert!(painted.out.iter().any(|l| l.contains("\x1b[38;5;")));
+    }
+
+    #[tokio::test]
+    async fn every_queue_verb_piped_prints_no_private_use_codepoint() {
+        use crate::ui::theme::tests::{assert_no_private_use, piped_declaring};
+        let server = MockServer::start().await;
+        Mock::given(method("POST"))
+            .and(path("/api/v1/timer/pause"))
+            .respond_with(
+                ResponseTemplate::new(200).set_body_json(serde_json::json!({ "running": true })),
+            )
+            .mount(&server)
+            .await;
+        let read_dir = scratch();
+        let read_store = seeded(&read_dir, 2);
+        let now = jiff::Timestamp::now().as_second();
+        let mut printed = Vec::new();
+        for declared in [None, Some(cli_ui::GlyphForm::Nerd)] {
+            let palette = piped_declaring(declared);
+            let mut lines = read(&read_store, false, palette, now).out;
+            let sync_dir = scratch();
+            let sync_store = seeded(&sync_dir, 2);
+            let out = dispatch(
+                &client(&server),
+                &sync_store,
+                None,
+                Some(QueueCmd::Sync),
+                false,
+                palette,
+                "false",
+            )
+            .await
+            .unwrap();
+            lines.extend(out.out);
+            assert_no_private_use(&lines);
+            printed.push(lines);
+        }
+        assert_eq!(
+            printed[0], printed[1],
+            "declaring the icon font changes nothing piped"
+        );
+        assert!(printed[0]
+            .iter()
+            .any(|l| l.contains(drawn(QueueState::Synced.mark()))));
     }
 }

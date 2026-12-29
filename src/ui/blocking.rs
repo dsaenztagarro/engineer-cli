@@ -6,6 +6,7 @@ use ratatui::text::{Line, Span};
 use ratatui::widgets::Paragraph;
 use ratatui::Frame;
 
+use crate::ui::marks::Severity;
 use crate::ui::theme::Palette;
 use cli_ui::{bordered, Focus};
 use cli_ui::{Styles, Theme};
@@ -63,8 +64,11 @@ pub fn render_blocking(frame: &mut Frame, area: Rect, b: &Blocking, palette: &Pa
 
     let mut lines: Vec<Line> = vec![
         Line::from(""),
-        Line::from(Span::styled(format!(" ✖ {} ", b.headline), danger_bar))
-            .alignment(Alignment::Center),
+        Line::from(Span::styled(
+            format!(" {} {} ", Severity::Error.mark().text(palette), b.headline),
+            danger_bar,
+        ))
+        .alignment(Alignment::Center),
         Line::from(""),
     ];
     for d in &b.detail {
@@ -105,11 +109,15 @@ fn recovery_line(recovery: Recovery, palette: &Palette) -> Line<'static> {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::ui::theme::tests::on_screen;
     use ratatui::backend::TestBackend;
     use ratatui::Terminal;
 
     fn draw(b: &Blocking) -> String {
-        let palette = &crate::ui::theme::tests::coloured();
+        draw_in(b, &crate::ui::theme::tests::coloured())
+    }
+
+    fn draw_in(b: &Blocking, palette: &Palette) -> String {
         let mut t = Terminal::new(TestBackend::new(80, 20)).unwrap();
         t.draw(|f| render_blocking(f, f.area(), b, palette))
             .unwrap();
@@ -119,6 +127,31 @@ mod tests {
             .iter()
             .map(|c| c.symbol())
             .collect()
+    }
+
+    #[test]
+    fn a_notifications_level_mark_is_drawn_in_the_chosen_form() {
+        use crate::ui::theme::tests::terminal_declaring;
+        use crate::ui::tokens::GLYPH_LEVEL_ERROR;
+        use cli_ui::GlyphForm;
+        let blocking = Blocking {
+            title: "Sign in".into(),
+            headline: "can't reach the identity server".into(),
+            detail: vec![],
+            recovery: Recovery::Retry,
+            footnote: None,
+        };
+        for (declared, mark) in [
+            (None, GLYPH_LEVEL_ERROR.nerd),
+            (Some(GlyphForm::Unicode), GLYPH_LEVEL_ERROR.unicode),
+            (Some(GlyphForm::Ascii), GLYPH_LEVEL_ERROR.ascii),
+        ] {
+            let text = draw_in(&blocking, &terminal_declaring(declared));
+            assert!(
+                text.contains(&format!("{mark} can't reach the identity server")),
+                "{declared:?}: {text}"
+            );
+        }
     }
 
     #[test]
@@ -133,7 +166,13 @@ mod tests {
             recovery: Recovery::Retry,
             footnote: None,
         });
-        assert!(text.contains("✖ can't reach the identity server"), "{text}");
+        assert!(
+            text.contains(&format!(
+                "{} can't reach the identity server",
+                on_screen(Severity::Error.mark())
+            )),
+            "{text}"
+        );
         assert!(text.contains("HTTP 500"), "{text}");
         assert!(text.contains("Enter"), "offers the retry key: {text}");
         assert!(text.contains("retry"), "{text}");

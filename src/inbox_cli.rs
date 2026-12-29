@@ -10,6 +10,7 @@ use crate::api::{ApiClient, ApiError, CaptureSource, Task};
 use crate::auth::TokenProvider;
 use crate::config::Config;
 use crate::messages;
+use crate::ui::marks::{Act, Severity, SourceState};
 use crate::ui::theme::{paint, Ink, Palette};
 
 /// Shared with the TUI inbox screen, so both surfaces confirm a verb in one word.
@@ -175,7 +176,12 @@ async fn list(api: &ApiClient, json: bool, palette: Palette) -> Outcome {
         return Outcome::ok(to_json(&tasks));
     }
     if tasks.is_empty() {
-        return Outcome::ok(paint("inbox clear ✓", Ink::Success, palette));
+        let clear = Severity::Success.mark();
+        return Outcome::ok(paint(
+            &format!("inbox clear {}", clear.text(&palette)),
+            clear.ink,
+            palette,
+        ));
     }
     let mut out = vec![paint(
         &format!("{} pending", tasks.len()),
@@ -196,12 +202,12 @@ fn act(
     match result {
         Ok(t) if json => Outcome::ok(to_json(&t)),
         Ok(_) => {
-            let (glyph, color) = match verb {
-                "rejected" => ("■", Ink::Muted),
-                "accepted" => ("●", Ink::Success),
-                _ => ("●", Ink::Accent),
+            let act = match verb {
+                "rejected" => Act::Ended,
+                "accepted" => Act::Done,
+                _ => Act::Changed,
             };
-            Outcome::ok(format!("{} {verb} #{id}", paint(glyph, color, palette)))
+            Outcome::ok(format!("{} {verb} #{id}", act.mark().painted(palette)))
         }
         Err(ApiError::Problem { status: 422, .. }) => {
             Outcome::refuse(format!("#{id} already moved on — re-run `engineer inbox`"))
@@ -225,11 +231,7 @@ async fn sources(api: &ApiClient, json: bool, palette: Palette) -> Outcome {
     }
     let mut out = Vec::new();
     for s in &sources {
-        out.push(format!(
-            "{}  {}",
-            paint(&source_state(s), state_color(s), palette),
-            s.name
-        ));
+        out.push(format!("{}  {}", source_state(s, palette), s.name));
         match &s.requirement {
             Some(req) => {
                 let mut hint = format!("    {}", req.detail);
@@ -293,7 +295,7 @@ async fn connect_dispatch(
         Ok(s) => {
             out.push(format!(
                 "{} connected · {} — drafts flow into your inbox",
-                paint("●", Ink::Success, palette),
+                Act::Done.mark().painted(palette),
                 s.name
             ));
             Outcome::lines(out)
@@ -349,7 +351,7 @@ async fn connect_interactive(
         Ok(s) if json => Outcome::ok(to_json(&s)),
         Ok(s) => Outcome::ok(format!(
             "{} connected · {} — drafts flow into your inbox",
-            paint("●", Ink::Success, palette),
+            Act::Done.mark().painted(palette),
             s.name
         )),
         Err(e) => Outcome::refuse(connect_problem(e)),
@@ -368,7 +370,7 @@ async fn disconnect(api: &ApiClient, key: &str, json: bool, palette: Palette) ->
         Ok(s) if json => Outcome::ok(to_json(&s)),
         Ok(s) => Outcome::ok(format!(
             "{} disconnected · {} — captured drafts kept",
-            paint("■", Ink::Muted, palette),
+            Act::Ended.mark().painted(palette),
             s.name
         )),
         Err(e) => refuse_problem(e),
@@ -380,7 +382,7 @@ async fn sync(api: &ApiClient, key: &str, json: bool, palette: Palette) -> Outco
         Ok(q) if json => Outcome::ok(to_json(&q)),
         Ok(q) => Outcome::ok(format!(
             "{} sync queued · {}",
-            paint("●", Ink::Accent, palette),
+            Act::Changed.mark().painted(palette),
             q.key
         )),
         Err(e) => refuse_problem(e),
@@ -439,24 +441,15 @@ fn connect_problem(e: ApiError) -> String {
     problem_reason(e)
 }
 
-fn source_state(s: &CaptureSource) -> String {
-    if s.connected {
-        "● connected".to_string()
+fn source_state(s: &CaptureSource, palette: Palette) -> String {
+    let (state, label) = if s.connected {
+        (SourceState::Connected, "connected")
     } else if !s.connectable {
-        "⚠ needs GitHub".to_string()
+        (SourceState::NeedsAuth, "needs GitHub")
     } else {
-        "○ not connected".to_string()
-    }
-}
-
-fn state_color(s: &CaptureSource) -> Ink {
-    if s.connected {
-        Ink::Success
-    } else if !s.connectable {
-        Ink::Warn
-    } else {
-        Ink::Muted
-    }
+        (SourceState::Disconnected, "not connected")
+    };
+    state.mark().labelled(label, palette)
 }
 
 fn task_line(t: &Task, palette: Palette) -> String {
@@ -545,7 +538,7 @@ fn problem_reason(e: ApiError) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::ui::theme::tests::piped;
+    use crate::ui::theme::tests::{drawn, piped};
     use url::Url;
     use wiremock::matchers::{body_json, method, path};
     use wiremock::{Mock, MockServer, ResponseTemplate};
@@ -693,7 +686,10 @@ mod tests {
             "url: {text}"
         );
         assert!(
-            text.contains("● connected") && text.contains("Study calendar"),
+            text.contains(&format!(
+                "{} connected",
+                drawn(SourceState::Connected.mark())
+            )) && text.contains("Study calendar"),
             "cal: {text}"
         );
         assert!(
@@ -941,5 +937,41 @@ mod tests {
             "{:?}",
             refused.err
         );
+    }
+
+    #[tokio::test]
+    async fn every_inbox_verb_piped_prints_no_private_use_codepoint() {
+        use crate::ui::theme::tests::{assert_no_private_use, drawn, piped_declaring};
+        let server = MockServer::start().await;
+        Mock::given(method("GET"))
+            .and(path("/api/v1/automations/tasks/pending"))
+            .respond_with(ResponseTemplate::new(200).set_body_json(serde_json::json!({
+                "data": [], "page": 1, "per_page": 25, "total": 0
+            })))
+            .mount(&server)
+            .await;
+        Mock::given(method("PATCH"))
+            .and(path("/api/v1/automations/tasks/7/complete"))
+            .respond_with(ResponseTemplate::new(200).set_body_json(serde_json::json!({
+                "id": 7, "status": "completed", "prompt": "p"
+            })))
+            .mount(&server)
+            .await;
+        let mut printed = Vec::new();
+        for declared in [None, Some(cli_ui::GlyphForm::Nerd)] {
+            let palette = piped_declaring(declared);
+            let mut lines: Vec<String> = Vec::new();
+            for cmd in [None, Some(InboxCmd::Accept { id: 7 })] {
+                lines.extend(dispatch(&client(&server), cmd, false, palette).await.out);
+            }
+            assert_no_private_use(&lines);
+            printed.push(lines);
+        }
+        assert_eq!(
+            printed[0], printed[1],
+            "declaring the icon font changes nothing piped"
+        );
+        assert!(printed[0][0].contains(drawn(Severity::Success.mark())));
+        assert!(printed[0][1].contains(drawn(Act::Done.mark())));
     }
 }

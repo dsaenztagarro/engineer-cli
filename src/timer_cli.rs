@@ -7,6 +7,7 @@ use crate::api::{ApiClient, ApiError, ReclaimVerb, Reclaimed, Timer};
 use crate::auth::TokenProvider;
 use crate::config::Config;
 use crate::queue::QueuedClient;
+use crate::ui::marks::{QueueState, TimerState, WorkState};
 use crate::ui::widgets::fmt_elapsed;
 
 #[derive(Args)]
@@ -119,7 +120,7 @@ async fn dispatch(
         Some(TimerCmd::Pause) => pause(queued, palette).await,
         Some(TimerCmd::Resume) => resume(queued, palette).await,
         Some(TimerCmd::Stop { reclaim }) => stop(api, queued, reclaim, palette).await,
-        Some(TimerCmd::Reclaim { verb }) => reclaim(api, &verb, json).await,
+        Some(TimerCmd::Reclaim { verb }) => reclaim(api, &verb, json, palette).await,
         Some(TimerCmd::Bind { query }) => bind(api, queued, &query, palette).await,
         Some(TimerCmd::Discard { force }) => discard(api, queued, force, palette).await,
         Some(TimerCmd::Settings) => settings(api, json).await,
@@ -127,7 +128,12 @@ async fn dispatch(
 }
 
 /// Also the engine behind `stop --reclaim=…`.
-async fn reclaim(api: &ApiClient, verb_name: &str, json: bool) -> Result<Outcome, ApiError> {
+async fn reclaim(
+    api: &ApiClient,
+    verb_name: &str,
+    json: bool,
+    palette: Palette,
+) -> Result<Outcome, ApiError> {
     let Some(verb) = ReclaimVerb::from_name(verb_name) else {
         return Ok(Outcome::refuse(format!(
             "unknown reclaim verb \"{verb_name}\" — trim | keep | stop"
@@ -144,13 +150,14 @@ async fn reclaim(api: &ApiClient, verb_name: &str, json: bool) -> Result<Outcome
                 });
                 return Ok(Outcome::ok(value.to_string()));
             }
+            let running = TimerState::Running.mark().text(&palette);
             Ok(Outcome::ok(match verb {
                 ReclaimVerb::Trim => format!(
-                    "● trimmed — idle moved to paused time · {} still running",
+                    "{running} trimmed — idle moved to paused time · {} still running",
                     fmt_elapsed(t.elapsed_seconds.unwrap_or(0))
                 ),
                 _ => format!(
-                    "● kept — the tail counts · {} still running",
+                    "{running} kept — the tail counts · {} still running",
                     fmt_elapsed(t.elapsed_seconds.unwrap_or(0))
                 ),
             }))
@@ -165,8 +172,10 @@ async fn reclaim(api: &ApiClient, verb_name: &str, json: bool) -> Result<Outcome
                 return Ok(Outcome::ok(value.to_string()));
             }
             Ok(Outcome::ok(format!(
-                "■ saved {}m (segment {}) — ended at the last input",
-                s.minutes, s.segment_id
+                "{} saved {}m (segment {}) — ended at the last input",
+                WorkState::Ended.mark().text(&palette),
+                s.minutes,
+                s.segment_id
             )))
         }
         Err(ApiError::Problem { status: 404, .. }) => Ok(Outcome::refuse("nothing running")),
@@ -312,7 +321,12 @@ async fn status(
         }
         if !l.is_empty() && depth > 0 {
             l.push(' ');
-            l.push_str(&paint(&format!("↑{depth}"), Ink::Accent, palette));
+            let backlog = QueueState::Backlog.mark();
+            l.push_str(&paint(
+                &format!("{}{depth}", backlog.text(&palette)),
+                backlog.ink,
+                palette,
+            ));
         }
         l
     } else {
@@ -399,11 +413,14 @@ async fn start(
             let timer = out.value();
             let mut lines = Vec::new();
             if let Some(label) = previous {
-                lines.push(format!("■ stopped & saved {label}"));
+                lines.push(format!(
+                    "{} stopped & saved {label}",
+                    WorkState::Ended.mark().text(&palette)
+                ));
             }
             let mut started = format!(
                 "{} started  0:00:00  {}",
-                paint("●", Ink::Success, palette),
+                TimerState::Running.mark().painted(palette),
                 timer.label.as_deref().unwrap_or("untitled")
             );
             if provisional {
@@ -464,7 +481,7 @@ async fn pause(queued: &QueuedClient, palette: Palette) -> Result<Outcome, ApiEr
             let t = out.value();
             let mut line = format!(
                 "{} paused at {}",
-                paint("‖", Ink::Warn, palette),
+                TimerState::Paused.mark().painted(palette),
                 fmt_elapsed(t.elapsed_seconds.unwrap_or(0))
             );
             if out.is_provisional() {
@@ -485,7 +502,7 @@ async fn resume(queued: &QueuedClient, palette: Palette) -> Result<Outcome, ApiE
             let t = out.value();
             let mut line = format!(
                 "{} resumed  {}  {}",
-                paint("●", Ink::Success, palette),
+                TimerState::Running.mark().painted(palette),
                 fmt_elapsed(t.elapsed_seconds.unwrap_or(0)),
                 t.label.as_deref().unwrap_or("untitled")
             );
@@ -512,7 +529,7 @@ async fn stop(
     match reclaim_verb.as_deref() {
         None => {}
         Some(verb) => {
-            let settled = match reclaim(api, verb, false).await {
+            let settled = match reclaim(api, verb, false, palette).await {
                 Ok(s) => s,
                 Err(ApiError::Transport(_)) => return Ok(Outcome::refuse(RECLAIM_OFFLINE)),
                 Err(e) => return Err(e),
@@ -525,11 +542,12 @@ async fn stop(
     match queued.stop_timer().await {
         Ok(out) => {
             // The provisional stop's negative `segment_id` is a private sentinel.
+            let ended = WorkState::Ended.mark().text(&palette);
             let mut line = if out.is_provisional() {
-                format!("■ saved {}m", out.value().minutes)
+                format!("{ended} saved {}m", out.value().minutes)
             } else {
                 format!(
-                    "■ saved {}m (segment {})",
+                    "{ended} saved {}m (segment {})",
                     out.value().minutes,
                     out.value().segment_id
                 )
@@ -569,7 +587,11 @@ async fn bind(
     };
     match queued.bind_timer(Some(candidate.id), None).await {
         Ok(out) => {
-            let mut line = format!("⚑ bound to {}", candidate.title);
+            let mut line = format!(
+                "{} bound to {}",
+                WorkState::Bound.mark().text(&palette),
+                candidate.title
+            );
             if out.is_provisional() {
                 line.push_str(&queued_suffix(palette));
             }
@@ -610,7 +632,11 @@ async fn discard(
         )));
     }
     let out = queued.discard_timer().await?;
-    let mut line = format!("✗ discarded {} — nothing written", fmt_elapsed(elapsed));
+    let mut line = format!(
+        "{} discarded {} — nothing written",
+        WorkState::Dropped.mark().text(&palette),
+        fmt_elapsed(elapsed)
+    );
     if out.is_provisional() {
         line.push_str(&queued_suffix(palette));
     }
@@ -620,21 +646,7 @@ async fn discard(
 // ---------------------------------------------------------------- shapes
 
 fn state_word(t: &Timer) -> &'static str {
-    if !t.running {
-        return "none";
-    }
-    if t.idle == Some(true) {
-        return "idle";
-    }
-    if t.paused {
-        return "paused";
-    }
-    match (t.mode.as_deref(), t.phase.as_deref()) {
-        (Some("focus"), Some("break")) => "break",
-        _ if t.over => "over",
-        (Some("focus"), _) => "work",
-        _ => "running",
-    }
+    TimerState::of(t).word()
 }
 
 fn exit_code(t: &Timer) -> i32 {
@@ -682,18 +694,16 @@ fn short_status(t: &Timer, palette: Palette) -> String {
     if word == "none" {
         return String::new();
     }
-    let (glyph, color) = glyph_for(word);
     format!(
         "{} {}",
-        paint(glyph, color, palette),
+        TimerState::of(t).mark().painted(palette),
         fmt_elapsed(t.elapsed_seconds.unwrap_or(0))
     )
 }
 
 fn human_line(t: &Timer, palette: Palette) -> String {
     let word = state_word(t);
-    let (glyph, color) = glyph_for(word);
-    let glyph = paint(glyph, color, palette);
+    let glyph = TimerState::of(t).mark().painted(palette);
     if word == "none" {
         return format!("{glyph} nothing running");
     }
@@ -740,17 +750,6 @@ fn json_read(t: &Timer) -> serde_json::Value {
     })
 }
 
-fn glyph_for(word: &str) -> (&'static str, Ink) {
-    match word {
-        "paused" => ("‖", Ink::Warn),
-        "idle" => ("◐", Ink::Warn),
-        "over" => ("●", Ink::Warn),
-        "work" => ("◆", Ink::Accent),
-        "break" | "none" => ("○", Ink::Muted),
-        _ => ("●", Ink::Success),
-    }
-}
-
 fn problem_text(title: &str, detail: &str) -> String {
     if detail.is_empty() {
         title.to_string()
@@ -762,7 +761,7 @@ fn problem_text(title: &str, detail: &str) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::ui::theme::tests::piped;
+    use crate::ui::theme::tests::{drawn, piped};
     use url::Url;
     use wiremock::matchers::{body_json, method, path, query_param};
     use wiremock::{Mock, MockServer, ResponseTemplate};
@@ -913,7 +912,7 @@ mod tests {
                 &timer(serde_json::json!({"running": true, "elapsed_seconds": 3134})),
                 piped()
             ),
-            "● 52:14"
+            format!("{} 52:14", drawn(TimerState::Running.mark()))
         );
     }
 
@@ -1180,7 +1179,13 @@ mod tests {
         .await
         .unwrap();
         assert_eq!(outcome.code, 0);
-        assert_eq!(outcome.out[0], "■ stopped & saved Read DDIA ch.7");
+        assert_eq!(
+            outcome.out[0],
+            format!(
+                "{} stopped & saved Read DDIA ch.7",
+                drawn(WorkState::Ended.mark())
+            )
+        );
         assert!(outcome.out[1].contains("started"), "{:?}", outcome.out);
     }
 
@@ -1381,7 +1386,11 @@ mod tests {
         .unwrap();
         // The clock advanced past the stale snapshot figure (100s) via the
         // started_at arithmetic — offline is not frozen — and wears the `~`.
-        assert!(outcome.out[0].starts_with("● 52:1"), "{}", outcome.out[0]);
+        assert!(
+            outcome.out[0].starts_with(&format!("{} 52:1", drawn(TimerState::Running.mark()))),
+            "{}",
+            outcome.out[0]
+        );
         assert!(outcome.out[0].ends_with(" ~"), "{}", outcome.out[0]);
     }
 
@@ -1441,7 +1450,14 @@ mod tests {
         )
         .await
         .unwrap();
-        assert_eq!(short.out[0], "● 52:14 ↑3");
+        assert_eq!(
+            short.out[0],
+            format!(
+                "{} 52:14 {}3",
+                drawn(TimerState::Running.mark()),
+                drawn(QueueState::Backlog.mark())
+            )
+        );
 
         let plain = dispatch(
             &api,
@@ -1568,7 +1584,10 @@ mod tests {
         .await
         .unwrap();
         assert_eq!(outcome.code, 0);
-        assert_eq!(outcome.out[0], "■ stopped & saved systems");
+        assert_eq!(
+            outcome.out[0],
+            format!("{} stopped & saved systems", drawn(WorkState::Ended.mark()))
+        );
     }
 
     #[tokio::test]
@@ -1634,7 +1653,11 @@ mod tests {
 
         assert_eq!(outcome.code, 0);
         assert_eq!(
-            outcome.out[0], "■ saved 45m  · queued (offline)",
+            outcome.out[0],
+            format!(
+                "{} saved 45m  · queued (offline)",
+                drawn(WorkState::Ended.mark())
+            ),
             "the provisional save mirrors the confirmed line, marked queued"
         );
         assert!(
@@ -1954,5 +1977,91 @@ mod tests {
         assert_eq!(v["queued"], false, "parked is kept for review, not queued");
         assert_eq!(v["queue_depth"], 0);
         assert_eq!(v["diverged"], false);
+    }
+
+    #[tokio::test]
+    async fn every_timer_verb_piped_prints_no_private_use_codepoint() {
+        use crate::ui::theme::tests::{assert_no_private_use, piped_declaring};
+        let server = MockServer::start().await;
+        Mock::given(method("GET"))
+            .and(path("/api/v1/timer"))
+            .respond_with(ResponseTemplate::new(200).set_body_json(serde_json::json!({
+                "running": true, "elapsed_seconds": 2460, "bound": true, "label": "systems"
+            })))
+            .mount(&server)
+            .await;
+        Mock::given(method("DELETE"))
+            .and(path("/api/v1/timer"))
+            .respond_with(ResponseTemplate::new(204))
+            .mount(&server)
+            .await;
+        let mut printed = Vec::new();
+        for declared in [None, Some(cli_ui::GlyphForm::Nerd)] {
+            let palette = piped_declaring(declared);
+            let mut lines = Vec::new();
+            for cmd in [
+                None,
+                Some(TimerCmd::Status { short: true }),
+                Some(TimerCmd::Status { short: false }),
+                Some(TimerCmd::Discard { force: true }),
+            ] {
+                let out = run_dispatch(&client(&server), cmd, false, palette)
+                    .await
+                    .unwrap();
+                lines.extend(out.out);
+            }
+            assert_no_private_use(&lines);
+            printed.push(lines);
+        }
+        assert_eq!(
+            printed[0], printed[1],
+            "declaring the icon font changes nothing piped"
+        );
+        assert!(printed[0]
+            .iter()
+            .any(|l| l.contains(drawn(TimerState::Running.mark()))));
+    }
+
+    #[test]
+    fn a_headless_verb_on_a_terminal_draws_the_chosen_form() {
+        use crate::ui::tokens::GLYPH_STATUS_RUN;
+        let running = timer(serde_json::json!({"running": true, "elapsed_seconds": 3134}));
+        for (declared, mark) in [
+            (None, GLYPH_STATUS_RUN.nerd),
+            (Some(cli_ui::GlyphForm::Nerd), GLYPH_STATUS_RUN.nerd),
+            (Some(cli_ui::GlyphForm::Unicode), GLYPH_STATUS_RUN.unicode),
+            (Some(cli_ui::GlyphForm::Ascii), GLYPH_STATUS_RUN.ascii),
+        ] {
+            let palette = Palette::decide(true, None, declared, [None, None, Some("en_GB.UTF-8")]);
+            let line = short_status(&running, palette);
+            assert!(
+                line.contains(&format!("{mark}\x1b[0m 52:14"))
+                    || line.contains(&format!("{mark} 52:14")),
+                "{declared:?}: {line:?}"
+            );
+        }
+    }
+
+    #[test]
+    fn a_headless_verb_piped_prints_unicode_unless_ascii_is_declared_or_the_locale_is_not_utf8() {
+        use crate::ui::tokens::GLYPH_STATUS_RUN;
+        use cli_ui::GlyphForm::{Ascii, Nerd, Unicode};
+        let running = timer(serde_json::json!({"running": true, "elapsed_seconds": 3134}));
+        let utf8 = Some("en_GB.UTF-8");
+        for (declared, lang, mark) in [
+            (None, utf8, GLYPH_STATUS_RUN.unicode),
+            (Some(Nerd), utf8, GLYPH_STATUS_RUN.unicode),
+            (Some(Unicode), utf8, GLYPH_STATUS_RUN.unicode),
+            (Some(Ascii), utf8, GLYPH_STATUS_RUN.ascii),
+            (None, Some("C"), GLYPH_STATUS_RUN.ascii),
+            (Some(Nerd), Some("C"), GLYPH_STATUS_RUN.ascii),
+        ] {
+            let piped = Palette::decide(false, None, declared, [None, None, lang]);
+            assert_eq!(
+                short_status(&running, piped),
+                format!("{mark} 52:14"),
+                "{declared:?} under {lang:?}"
+            );
+        }
     }
 }

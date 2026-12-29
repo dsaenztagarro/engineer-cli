@@ -3,7 +3,7 @@
 use crossterm::event::{KeyCode, KeyEvent, KeyModifiers};
 use jiff::ToSpan;
 use ratatui::layout::Rect;
-use ratatui::style::{Color, Style};
+use ratatui::style::Style;
 use ratatui::text::{Line, Span};
 use ratatui::widgets::{Clear, Paragraph};
 use ratatui::Frame;
@@ -17,6 +17,7 @@ use crate::app::action::Action;
 use crate::app::footer::Keys;
 use crate::messages;
 use crate::queue::WriteOutcome;
+use crate::ui::marks::{QueueState, CHOICE_POINTER, CURSOR};
 use crate::ui::panel::{render_panel_state, PanelFailure, PanelState};
 use crate::ui::picker::{Picker, PickerItem};
 use crate::ui::theme::Palette;
@@ -436,7 +437,10 @@ impl Progress {
 
         for desc in &self.provisional {
             lines.push(Line::from(vec![
-                Span::styled("  ◔ ", Style::default().fg(palette.accent())),
+                Span::styled(
+                    format!("  {} ", QueueState::Queued.mark().text(palette)),
+                    Style::default().fg(QueueState::Queued.mark().colour(palette)),
+                ),
                 Span::raw(desc.clone()),
                 Span::styled("  queued", palette.muted()),
             ]));
@@ -470,7 +474,7 @@ impl Progress {
                 frame,
                 area,
                 "declare a target — hours",
-                Span::from(format!("{label}  →  {buf}█ h/wk")),
+                Span::from(format!("{label}  →  {buf}{CURSOR} h/wk")),
                 palette,
             ),
             None => {}
@@ -682,10 +686,10 @@ fn meter_line(
     palette: &Palette,
 ) -> Line<'static> {
     let name = reading.target.scope.name().to_lowercase();
-    let label = super::pad_or_truncate(&name, label_w);
-    let color = state_color(reading.state, palette);
+    let label = super::pad_or_truncate(&name, label_w, palette);
+    let color = reading.state.mark().colour(palette);
 
-    let marker = if selected { "▌ " } else { "  " };
+    let marker = if selected { CHOICE_POINTER } else { "  " };
     let mut spans: Vec<Span<'static>> = vec![
         Span::styled(marker.to_string(), Style::default().fg(palette.accent())),
         Span::raw(format!("{label}  ")),
@@ -707,7 +711,7 @@ fn meter_line(
     spans.push(Span::raw(format!("  {nums:<8}  ")));
 
     match reading.state {
-        PaceState::Met => spans.push(Span::styled("met", palette.muted())),
+        PaceState::Met => spans.push(Span::styled("met", Style::default().fg(color))),
         _ => spans.push(Span::styled(
             format!("{:+.1}h {}", reading.delta_hours(), reading.state.word()),
             Style::default().fg(color),
@@ -721,7 +725,10 @@ fn edit_line(reading: &ProgressReading, buf: &str, palette: &Palette) -> Line<'s
         Span::styled("  adjust ".to_string(), palette.muted()),
         Span::raw(reading.target.scope.name().to_lowercase()),
         Span::styled(" → ".to_string(), palette.muted()),
-        Span::styled(format!("{buf}█"), Style::default().fg(palette.accent())),
+        Span::styled(
+            format!("{buf}{CURSOR}"),
+            Style::default().fg(palette.accent()),
+        ),
         Span::styled(" h/wk".to_string(), palette.muted()),
     ])
 }
@@ -735,8 +742,11 @@ fn behind_footer(data: &ProgressData, palette: &Palette) -> Line<'static> {
 
     if behind.is_empty() {
         return Line::from(Span::styled(
-            "all targets on pace ✓",
-            Style::default().fg(palette.notice_success()),
+            format!(
+                "all targets on pace {}",
+                PaceState::OnPace.mark().text(palette)
+            ),
+            Style::default().fg(PaceState::OnPace.mark().colour(palette)),
         ));
     }
 
@@ -780,14 +790,6 @@ fn fold_line(data: &ProgressData, facet: Facet, palette: &Palette) -> Line<'stat
     Line::from(spans)
 }
 
-fn state_color(state: PaceState, palette: &Palette) -> Color {
-    match state {
-        PaceState::Behind => palette.notice_warning(),
-        PaceState::OnPace => palette.notice_success(),
-        PaceState::Met => palette.accent(),
-    }
-}
-
 fn fmt_hours(hours: f64) -> String {
     if (hours.fract()).abs() < 1e-9 {
         format!("{hours:.0}")
@@ -809,6 +811,8 @@ impl ProgressReading {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::ui::marks::Severity;
+    use crate::ui::theme::tests::on_screen;
 
     fn sample() -> ProgressData {
         serde_json::from_value(serde_json::json!({
@@ -964,11 +968,32 @@ mod tests {
     }
 
     #[test]
+    fn a_met_target_draws_its_bar_and_its_word_in_the_success_ink() {
+        let palette = &crate::ui::theme::tests::coloured();
+        let line = meter_line(&sample().targets[1], 18, false, palette);
+        let success = Some(ratatui::style::Color::Indexed(
+            crate::ui::tokens::NOTICE_SUCCESS,
+        ));
+        for drawn in ["█", "met"] {
+            let span = line
+                .spans
+                .iter()
+                .find(|span| span.content.contains(drawn))
+                .unwrap();
+            assert_eq!(span.style.fg, success, "{drawn}");
+        }
+    }
+
+    #[test]
     fn meter_line_marks_the_selected_row() {
         let palette = &crate::ui::theme::tests::coloured();
         let data = sample();
-        assert!(spans_text(&meter_line(&data.targets[0], 18, true, palette)).starts_with('▌'));
-        assert!(!spans_text(&meter_line(&data.targets[0], 18, false, palette)).starts_with('▌'));
+        assert!(spans_text(&meter_line(&data.targets[0], 18, true, palette))
+            .starts_with(CHOICE_POINTER));
+        assert!(
+            !spans_text(&meter_line(&data.targets[0], 18, false, palette))
+                .starts_with(CHOICE_POINTER)
+        );
     }
 
     #[tokio::test]
@@ -1133,7 +1158,10 @@ mod tests {
         );
         let text = render_text(&mut p);
         assert!(
-            text.contains("✖ couldn't load progress"),
+            text.contains(&format!(
+                "{} couldn't load progress",
+                on_screen(Severity::Error.mark())
+            )),
             "loud Tier-2 failure: {text}"
         );
         assert!(text.contains("HTTP 500"), "names the reason: {text}");
@@ -1152,7 +1180,10 @@ mod tests {
             .await;
         assert!(p.failure.is_none(), "a good read clears the Tier-2 failure");
         let text = render_text(&mut p);
-        assert!(!text.contains("✖"), "no failure glyph once loaded: {text}");
+        assert!(
+            !text.contains(on_screen(Severity::Error.mark())),
+            "no failure glyph once loaded: {text}"
+        );
         assert!(text.contains("2026-W27"), "the meters render: {text}");
     }
 
@@ -1487,7 +1518,10 @@ mod tests {
         )
         .await;
         let text = render_text(&mut p);
-        assert!(text.contains("◔"), "the queued marker renders: {text}");
+        assert!(
+            text.contains(on_screen(QueueState::Queued.mark())),
+            "the queued marker renders: {text}"
+        );
         assert!(text.contains("coding · 4h/wk"), "{text}");
 
         p.handle(Action::ProgressLoaded(Box::new(sample())), &api, &tx)

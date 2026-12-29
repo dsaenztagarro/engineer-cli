@@ -180,6 +180,8 @@ impl Login {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::ui::marks::Severity;
+    use crate::ui::theme::tests::on_screen;
     use ratatui::backend::TestBackend;
     use ratatui::Terminal;
 
@@ -200,7 +202,10 @@ mod tests {
         let mut l = Login::default();
         let text = render(&mut l);
         assert!(text.contains("You're not signed in."), "{text}");
-        assert!(!text.contains("✖"), "no blocking bar when idle: {text}");
+        assert!(
+            !text.contains(on_screen(Severity::Error.mark())),
+            "no blocking bar when idle: {text}"
+        );
     }
 
     #[test]
@@ -209,7 +214,10 @@ mod tests {
         l.set_server_error("identity.dev → HTTP 500");
         let text = render(&mut l);
         assert!(
-            text.contains("✖ can't reach the identity server"),
+            text.contains(&format!(
+                "{} can't reach the identity server",
+                on_screen(Severity::Error.mark())
+            )),
             "loud blocking headline: {text}"
         );
         assert!(text.contains("HTTP 500"), "names the cause: {text}");

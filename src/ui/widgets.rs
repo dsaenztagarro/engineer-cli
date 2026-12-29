@@ -2,6 +2,7 @@ use ratatui::style::{Color, Modifier, Style};
 use ratatui::text::{Line, Span};
 
 use crate::api::BookStatus;
+use crate::ui::marks::{TimerState, PIP_DONE, PIP_NOW};
 use crate::ui::theme::Palette;
 use cli_ui::{Styles, Theme};
 
@@ -126,10 +127,17 @@ pub fn timer_cell(
     let focus = t.mode.as_deref() == Some("focus");
     let on_break = focus && t.phase.as_deref() == Some("break");
     let bold = |c| Style::default().fg(c).add_modifier(Modifier::BOLD);
+    let lead = |state: TimerState| {
+        let mark = state.mark();
+        Span::styled(
+            format!("{} ", mark.text(palette)),
+            bold(mark.colour(palette)),
+        )
+    };
 
     let mut spans: Vec<Span<'static>> = Vec::new();
     if t.idle == Some(true) {
-        spans.push(Span::styled("◐ ", bold(palette.notice_warning())));
+        spans.push(lead(TimerState::Idle));
         spans.push(Span::styled(time, bold(palette.notice_warning())));
         if !narrow {
             spans.push(Span::raw(" "));
@@ -141,13 +149,13 @@ pub fn timer_cell(
             ));
         }
     } else if t.paused {
-        spans.push(Span::styled("‖ ", bold(palette.notice_warning())));
+        spans.push(lead(TimerState::Paused));
         spans.push(Span::styled(time, bold(palette.text_secondary())));
         if !narrow {
             spans.push(Span::styled(" paused", palette.muted()));
         }
     } else if on_break {
-        spans.push(Span::styled("○ ", bold(palette.text_secondary())));
+        spans.push(lead(TimerState::Break));
         spans.push(Span::styled(
             format!("break {time}"),
             bold(palette.text_secondary()),
@@ -164,7 +172,7 @@ pub fn timer_cell(
             spans.push(Span::styled(" not counting", palette.muted()));
         }
     } else if t.over {
-        spans.push(Span::styled("● ", bold(palette.notice_warning())));
+        spans.push(lead(TimerState::Over));
         spans.push(Span::styled(time, bold(palette.notice_warning())));
         if !narrow {
             spans.push(Span::raw(" "));
@@ -176,13 +184,13 @@ pub fn timer_cell(
             ));
             if let Some(label) = t.label.as_deref() {
                 spans.push(Span::styled(
-                    format!(" {}", truncate_label(label, 24)),
+                    format!(" {}", truncate_label(label, 24, palette)),
                     palette.muted(),
                 ));
             }
         }
     } else if focus {
-        spans.push(Span::styled("◆ ", bold(palette.accent())));
+        spans.push(lead(TimerState::Work));
         spans.push(Span::styled(
             time,
             Style::default().add_modifier(Modifier::BOLD),
@@ -201,13 +209,13 @@ pub fn timer_cell(
             // API does not expose yet.
             let done = t.intervals_completed.unwrap_or(0) as usize;
             spans.push(Span::styled(
-                format!(" {}", "●".repeat(done)),
-                Style::default().fg(palette.notice_success()),
+                format!(" {}", PIP_DONE.text(palette).repeat(done)),
+                Style::default().fg(PIP_DONE.colour(palette)),
             ));
-            spans.push(Span::styled("●", Style::default().fg(palette.accent())));
+            spans.push(PIP_NOW.span(palette));
         }
     } else {
-        spans.push(Span::styled("● ", bold(palette.notice_success())));
+        spans.push(lead(TimerState::Running));
         spans.push(Span::styled(
             time,
             Style::default().add_modifier(Modifier::BOLD),
@@ -216,7 +224,7 @@ pub fn timer_cell(
             if t.bound {
                 if let Some(label) = t.label.as_deref() {
                     spans.push(Span::styled(
-                        format!(" {}", truncate_label(label, 24)),
+                        format!(" {}", truncate_label(label, 24, palette)),
                         palette.muted(),
                     ));
                 }
@@ -233,18 +241,21 @@ pub fn timer_cell(
     Some(spans)
 }
 
-fn truncate_label(label: &str, max: usize) -> String {
+/// `label` cut to `max` cells, ending in the palette's ellipsis.
+pub fn truncate_label(label: &str, max: usize, palette: &Palette) -> String {
     if label.chars().count() <= max {
         label.to_string()
     } else {
         let cut: String = label.chars().take(max.saturating_sub(1)).collect();
-        format!("{cut}…")
+        format!("{cut}{}", palette.ellipsis())
     }
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::ui::theme::tests::{coloured, piped};
+    use crate::ui::tokens;
 
     #[test]
     fn fmt_elapsed_uses_mm_ss_under_an_hour() {
@@ -290,7 +301,13 @@ mod tests {
         )
         .expect("running renders a cell");
         assert_eq!(cell[0].style.fg, Some(palette.notice_success()));
-        assert_eq!(cell_text(Some(cell)), "● 04:32 Read DDIA ch.7");
+        assert_eq!(
+            cell_text(Some(cell)),
+            format!(
+                "{} 04:32 Read DDIA ch.7",
+                TimerState::Running.mark().text(palette)
+            )
+        );
     }
 
     #[test]
@@ -322,7 +339,10 @@ mod tests {
         .unwrap();
         assert_eq!(cell[0].style.fg, Some(palette.notice_warning()));
         assert_eq!(cell[1].style.fg, Some(palette.text_secondary()));
-        assert_eq!(cell_text(Some(cell)), "‖ 1:01:01 paused");
+        assert_eq!(
+            cell_text(Some(cell)),
+            format!("{} 1:01:01 paused", TimerState::Paused.mark().text(palette))
+        );
     }
 
     #[test]
@@ -337,7 +357,10 @@ mod tests {
         )
         .unwrap();
         let text = cell_text(Some(cell.clone()));
-        assert!(text.contains("◐"), "{text}");
+        assert!(
+            text.contains(TimerState::Idle.mark().text(palette)),
+            "{text}"
+        );
         assert!(text.contains(" idle "), "{text}");
         assert_eq!(
             cell.last().unwrap().style.bg,
@@ -360,8 +383,14 @@ mod tests {
         )
         .unwrap();
         let text = cell_text(Some(cell));
-        assert!(text.starts_with("◆ "), "{text}");
-        assert!(text.ends_with("●●●"), "{text}");
+        assert!(
+            text.starts_with(&format!("{} ", TimerState::Work.mark().text(palette))),
+            "{text}"
+        );
+        assert!(
+            text.ends_with(&PIP_DONE.text(palette).repeat(3)),
+            "two banked intervals and the one under way: {text}"
+        );
     }
 
     #[test]
@@ -424,7 +453,13 @@ mod tests {
             palette,
         )
         .unwrap();
-        assert_eq!(cell_text(Some(cell)), "○ break 04:12 not counting");
+        assert_eq!(
+            cell_text(Some(cell)),
+            format!(
+                "{} break 04:12 not counting",
+                TimerState::Break.mark().text(palette)
+            )
+        );
     }
 
     #[test]
@@ -440,7 +475,10 @@ mod tests {
             palette,
         )
         .unwrap();
-        assert_eq!(cell_text(Some(cell)), "● 52:14");
+        assert_eq!(
+            cell_text(Some(cell)),
+            format!("{} 52:14", TimerState::Running.mark().text(palette))
+        );
     }
 
     #[test]
@@ -459,10 +497,22 @@ mod tests {
     #[test]
     fn long_labels_truncate_with_an_ellipsis() {
         assert_eq!(
-            truncate_label("Implement Raft leader election end to end", 24),
+            truncate_label("Implement Raft leader election end to end", 24, &piped()),
             "Implement Raft leader e…"
         );
-        assert_eq!(truncate_label("short", 24), "short");
+        assert_eq!(truncate_label("short", 24, &piped()), "short");
+    }
+
+    #[test]
+    fn a_cut_text_ends_in_the_ellipsis_of_the_chosen_form() {
+        let long = "Implement Raft leader election end to end";
+        for palette in [piped(), coloured()] {
+            assert!(
+                truncate_label(long, 24, &palette).ends_with(palette.ellipsis()),
+                "{palette:?}"
+            );
+        }
+        assert!(truncate_label(long, 24, &coloured()).ends_with(tokens::GLYPH_PUNCT_ELLIPSIS.nerd));
     }
 
     #[test]

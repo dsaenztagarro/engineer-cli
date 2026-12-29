@@ -91,33 +91,30 @@ fn human_lines(progress: &Progress, palette: Palette) -> Vec<String> {
 fn target_line(r: &ProgressReading, palette: Palette) -> String {
     let name = r.target.scope.name().to_lowercase();
     let nums = format!("{:.1}/{}h", r.actual_hours(), fmt_hours(r.hours_per_week));
-    let state = match r.state {
-        PaceState::Met => paint("met", Ink::Muted, palette),
-        PaceState::OnPace => paint(
-            &format!("{:+.1}h {}", r.delta_hours(), r.state.word()),
-            Ink::Success,
-            palette,
-        ),
-        PaceState::Behind => paint(
-            &format!("{:+.1}h {}", r.delta_hours(), r.state.word()),
-            Ink::Warn,
-            palette,
-        ),
+    let words = match r.state {
+        PaceState::Met => "met".to_string(),
+        _ => format!("{:+.1}h {}", r.delta_hours(), r.state.word()),
     };
+    let state = paint(&words, r.state.mark().ink, palette);
     format!("{name}  {nums}  {state}")
 }
 
 fn summary_line(progress: &Progress, palette: Palette) -> String {
     let behind = behind(progress);
     if behind.is_empty() {
-        return paint("all targets on pace ✓", Ink::Success, palette);
+        let on_pace = PaceState::OnPace.mark();
+        return paint(
+            &format!("all targets on pace {}", on_pace.text(&palette)),
+            on_pace.ink,
+            palette,
+        );
     }
     let total: f64 = behind.iter().map(|r| r.delta_hours().abs()).sum();
     // Readings arrive largest-gap-first, so the first behind row is the worst.
     let worst = behind[0].target.scope.name().to_lowercase();
     paint(
         &format!("behind {total:.1}h total · largest gap \"{worst}\""),
-        Ink::Warn,
+        PaceState::Behind.mark().ink,
         palette,
     )
 }
@@ -128,10 +125,13 @@ fn short_line(progress: &Progress, palette: Palette) -> String {
     }
     let behind = behind(progress);
     if behind.is_empty() {
-        return format!("{} pace", paint("✓", Ink::Success, palette));
+        return format!("{} pace", PaceState::OnPace.mark().painted(palette));
     }
     let total: f64 = behind.iter().map(|r| r.delta_hours().abs()).sum();
-    format!("{} pace behind {total:.1}h", paint("⚠", Ink::Warn, palette))
+    format!(
+        "{} pace behind {total:.1}h",
+        PaceState::Behind.mark().painted(palette)
+    )
 }
 
 fn json_progress(progress: &Progress) -> serde_json::Value {
@@ -207,7 +207,7 @@ fn fmt_hours(hours: f64) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::ui::theme::tests::piped;
+    use crate::ui::theme::tests::{coloured, drawn, piped};
     use url::Url;
     use wiremock::matchers::{method, path};
     use wiremock::{Mock, MockServer, ResponseTemplate};
@@ -281,10 +281,28 @@ mod tests {
         let server = serve(body(&[("Coding", "met", 4.0, 240, 60)])).await;
         let p = fetch(&server).await;
         assert_eq!(exit_code(&p), 0);
-        assert_eq!(short_line(&p, piped()), "✓ pace");
-        assert!(human_lines(&p, piped())
-            .iter()
-            .any(|l| l.contains("all targets on pace ✓")));
+        assert_eq!(
+            short_line(&p, piped()),
+            format!("{} pace", drawn(PaceState::OnPace.mark()))
+        );
+        assert!(human_lines(&p, piped()).iter().any(|l| l.contains(&format!(
+            "all targets on pace {}",
+            drawn(PaceState::OnPace.mark())
+        ))));
+    }
+
+    #[tokio::test]
+    async fn a_met_target_reads_in_the_success_ink_on_a_terminal() {
+        let server = serve(body(&[("Coding", "met", 4.0, 240, 60)])).await;
+        let p = fetch(&server).await;
+        let line = target_line(&p.targets[0], coloured());
+        assert!(
+            line.ends_with(&format!(
+                "\x1b[38;5;{}mmet\x1b[0m",
+                crate::ui::tokens::NOTICE_SUCCESS
+            )),
+            "{line:?}"
+        );
     }
 
     #[tokio::test]
@@ -343,10 +361,35 @@ mod tests {
             vec![
                 "2026-W29  ·  now 28%".to_string(),
                 "coding  4.0/4h  met".to_string(),
-                "all targets on pace ✓".to_string(),
+                format!("all targets on pace {}", drawn(PaceState::OnPace.mark())),
             ]
         );
         assert!(lines.iter().all(|l| !l.contains("where it went")));
         assert!(lines.iter().all(|l| !l.contains("rollup")));
+    }
+
+    #[tokio::test]
+    async fn every_progress_verb_piped_prints_no_private_use_codepoint() {
+        use crate::ui::theme::tests::{assert_no_private_use, piped_declaring};
+        let met = fetch(&serve(body(&[("Coding", "met", 4.0, 240, 60)])).await).await;
+        let behind = fetch(&serve(body(&[("Coding", "behind", 4.0, 60, -180)])).await).await;
+        let mut printed = Vec::new();
+        for declared in [None, Some(cli_ui::GlyphForm::Nerd)] {
+            let palette = piped_declaring(declared);
+            let mut lines = Vec::new();
+            for p in [&met, &behind] {
+                lines.push(short_line(p, palette));
+                lines.extend(human_lines(p, palette));
+            }
+            assert_no_private_use(&lines);
+            printed.push(lines);
+        }
+        assert_eq!(
+            printed[0], printed[1],
+            "declaring the icon font changes nothing piped"
+        );
+        assert!(printed[0]
+            .iter()
+            .any(|l| l.contains(drawn(PaceState::Behind.mark()))));
     }
 }

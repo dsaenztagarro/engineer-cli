@@ -19,6 +19,7 @@ use crate::app::footer::Keys;
 use crate::app::screens::{open_queued, QueuePaths};
 use crate::messages;
 use crate::queue::WriteOutcome;
+use crate::ui::marks::{with_cursor, Severity, CHOICE_POINTER};
 use crate::ui::picker::{Picker, PickerItem};
 use crate::ui::theme::Palette;
 use cli_ui::Level;
@@ -546,8 +547,14 @@ impl QuickCapture {
             frame.render_widget(
                 Paragraph::new(Line::from(vec![
                     Span::styled("  chapter/§  ", palette.muted()),
-                    Span::styled("✖ couldn't load chapters", danger),
-                    Span::styled("  ⏎ retry", palette.emphasis()),
+                    Span::styled(
+                        format!(
+                            "{} couldn't load chapters",
+                            Severity::Error.mark().text(palette)
+                        ),
+                        danger,
+                    ),
+                    Span::styled("  enter retry", palette.emphasis()),
                     // The reason trails so the headline and retry survive
                     // truncation.
                     Span::styled(format!("  ·  {reason}"), palette.muted()),
@@ -601,7 +608,7 @@ impl QuickCapture {
             Paragraph::new(vec![
                 Line::from(vec![
                     Span::raw("anchor to  "),
-                    Span::styled(format!("{}_", self.book_query), palette.emphasis()),
+                    Span::styled(with_cursor(&self.book_query), palette.emphasis()),
                 ]),
                 Line::from(""),
             ]),
@@ -620,7 +627,7 @@ impl QuickCapture {
         }
         let list = List::new(items)
             .highlight_style(palette.selection())
-            .highlight_symbol("▌ ");
+            .highlight_symbol(CHOICE_POINTER);
         frame.render_stateful_widget(list, rows[1], &mut self.book_state);
     }
 
@@ -656,9 +663,9 @@ fn field_line(
     cursor: bool,
     palette: &Palette,
 ) -> Line<'static> {
-    let marker = if focused { "▌ " } else { "  " };
+    let marker = if focused { CHOICE_POINTER } else { "  " };
     let value = if focused && cursor {
-        format!("{value}_")
+        with_cursor(&value)
     } else {
         value
     };
@@ -811,6 +818,8 @@ fn spawn_save(
 mod tests {
     use super::*;
     use crate::config::{Config, Environment};
+    use crate::ui::marks::CURSOR;
+    use crate::ui::theme::tests::on_screen;
     use tokio::sync::mpsc;
 
     fn setup() -> (
@@ -852,6 +861,22 @@ mod tests {
             .iter()
             .map(|c| c.symbol())
             .collect()
+    }
+
+    #[tokio::test]
+    async fn the_page_field_and_the_book_query_end_in_the_cursor_mark() {
+        let (mut s, api, tx, _rx) = setup();
+        s.field = Field::Page;
+        type_content(&mut s, &api, &tx, "42").await;
+        let page = render_capture(&mut s);
+        assert!(page.contains(&format!("42{CURSOR}")), "{page}");
+        assert!(!page.contains("42_"), "{page}");
+
+        s.picking = true;
+        s.book_query = "sicp".into();
+        let picker = render_capture(&mut s);
+        assert!(picker.contains(&format!("sicp{CURSOR}")), "{picker}");
+        assert!(!picker.contains("sicp_"), "{picker}");
     }
 
     #[tokio::test]
@@ -1096,7 +1121,10 @@ mod tests {
         assert!(s.anchor_picker.is_none());
         let text = render_capture(&mut s);
         assert!(
-            text.contains("✖ couldn't load chapters"),
+            text.contains(&format!(
+                "{} couldn't load chapters",
+                on_screen(Severity::Error.mark())
+            )),
             "scoped Tier-2 in the anchor field: {text}"
         );
         assert!(text.contains("retry"), "offers a retry: {text}");

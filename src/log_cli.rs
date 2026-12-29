@@ -9,6 +9,7 @@ use crate::auth::TokenProvider;
 use crate::config::Config;
 use crate::messages;
 use crate::queue::QueuedClient;
+use crate::ui::marks::Act;
 use crate::ui::theme::{paint, Ink, Palette};
 
 #[derive(Args)]
@@ -143,7 +144,7 @@ async fn log_new(
                 .unwrap_or_default();
             let mut line = format!(
                 "{} logged \"{}\" · {minutes}m{extra}",
-                paint("●", Ink::Success, palette),
+                Act::Done.mark().painted(palette),
                 a.title,
             );
             if provisional {
@@ -197,7 +198,7 @@ async fn log_segment(
             }
             let mut line = format!(
                 "{} logged {minutes}m on \"{}\"",
-                paint("●", Ink::Success, palette),
+                Act::Done.mark().painted(palette),
                 candidate.title,
             );
             if provisional {
@@ -425,5 +426,40 @@ mod tests {
             0,
             "an unresolved append queues nothing"
         );
+    }
+
+    #[tokio::test]
+    async fn every_log_verb_piped_prints_no_private_use_codepoint() {
+        use crate::ui::theme::tests::{assert_no_private_use, piped_declaring};
+        let server = MockServer::start().await;
+        Mock::given(method("POST"))
+            .and(path("/api/v1/activities"))
+            .respond_with(ResponseTemplate::new(201).set_body_json(serde_json::json!({
+                "id": 5, "title": "Crafting Interpreters ch.4", "duration_minutes": 45
+            })))
+            .mount(&server)
+            .await;
+        let mut printed = Vec::new();
+        for declared in [None, Some(cli_ui::GlyphForm::Nerd)] {
+            let palette = piped_declaring(declared);
+            let mut lines: Vec<String> = Vec::new();
+            let dir = scratch();
+            let queued = queued_at(&client(&server), &dir);
+            let out = dispatch(
+                &client(&server),
+                &queued,
+                args(Some("Crafting Interpreters ch.4"), None, 45),
+                palette,
+            )
+            .await;
+            lines.extend(out.out);
+            assert_no_private_use(&lines);
+            printed.push(lines);
+        }
+        assert_eq!(
+            printed[0], printed[1],
+            "declaring the icon font changes nothing piped"
+        );
+        assert!(printed[0][0].contains(crate::ui::theme::tests::drawn(Act::Done.mark())));
     }
 }

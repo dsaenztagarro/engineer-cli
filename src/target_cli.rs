@@ -9,6 +9,7 @@ use crate::auth::TokenProvider;
 use crate::config::Config;
 use crate::messages;
 use crate::queue::QueuedClient;
+use crate::ui::marks::Act;
 use crate::ui::theme::{paint, Ink, Palette};
 
 #[derive(Args)]
@@ -191,7 +192,7 @@ async fn declare(
             }
             let mut line = format!(
                 "{} declared {} · {}h/wk  (target {})",
-                paint("●", Ink::Success, palette),
+                Act::Done.mark().painted(palette),
                 t.scope.name(),
                 fmt_hours(t.hours_per_week),
                 t.id,
@@ -236,7 +237,7 @@ async fn adjust(
             };
             let mut line = format!(
                 "{} adjusted {} → {}h/wk  (target {}){moved}",
-                paint("●", Ink::Accent, palette),
+                Act::Changed.mark().painted(palette),
                 t.scope.name(),
                 fmt_hours(t.hours_per_week),
                 t.id,
@@ -268,7 +269,7 @@ async fn retire(
             }
             let mut line = format!(
                 "{} retired {} — history kept  (target {})",
-                paint("■", Ink::Muted, palette),
+                Act::Ended.mark().painted(palette),
                 t.scope.name(),
                 t.id,
             );
@@ -654,5 +655,38 @@ mod tests {
 
         let store = crate::queue::QueueStore::at(dir.join("queue.json"));
         assert_eq!(store.pending().unwrap().len(), 2);
+    }
+
+    #[tokio::test]
+    async fn every_target_verb_piped_prints_no_private_use_codepoint() {
+        use crate::ui::theme::tests::{assert_no_private_use, drawn, piped_declaring};
+        let server = MockServer::start().await;
+        Mock::given(method("POST"))
+            .and(path("/api/v1/targets"))
+            .respond_with(ResponseTemplate::new(201).set_body_json(target_json(42)))
+            .mount(&server)
+            .await;
+        let mut printed = Vec::new();
+        for declared in [None, Some(cli_ui::GlyphForm::Nerd)] {
+            let palette = piped_declaring(declared);
+            let mut lines: Vec<String> = Vec::new();
+            let cmd = Some(TargetCmd::Declare {
+                domain: Some(7),
+                kind: None,
+                intent: None,
+                hours: 6.0,
+            });
+            let out = run_dispatch(&client(&server), cmd, false, palette)
+                .await
+                .unwrap();
+            lines.extend(out.out);
+            assert_no_private_use(&lines);
+            printed.push(lines);
+        }
+        assert_eq!(
+            printed[0], printed[1],
+            "declaring the icon font changes nothing piped"
+        );
+        assert!(printed[0][0].contains(drawn(Act::Done.mark())));
     }
 }

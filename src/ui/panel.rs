@@ -10,6 +10,7 @@ use ratatui::text::{Line, Span};
 use ratatui::widgets::{Block, Paragraph};
 use ratatui::Frame;
 
+use crate::ui::marks::Severity;
 use crate::ui::theme::Palette;
 use cli_ui::{Styles, Theme};
 
@@ -80,7 +81,10 @@ fn failure_lines(f: &PanelFailure, palette: &Palette) -> Vec<Line<'static>> {
     }
 
     vec![
-        Line::styled(format!("✖ {}", f.headline), danger),
+        Line::styled(
+            format!("{} {}", Severity::Error.mark().text(palette), f.headline),
+            danger,
+        ),
         Line::styled(f.reason.clone(), palette.muted()),
         Line::from(recovery),
     ]
@@ -89,12 +93,16 @@ fn failure_lines(f: &PanelFailure, palette: &Palette) -> Vec<Line<'static>> {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::ui::theme::tests::on_screen;
     use ratatui::backend::TestBackend;
     use ratatui::widgets::Borders;
     use ratatui::Terminal;
 
     fn draw(state: &PanelState) -> String {
-        let palette = &crate::ui::theme::tests::coloured();
+        draw_in(state, &crate::ui::theme::tests::coloured())
+    }
+
+    fn draw_in(state: &PanelState, palette: &Palette) -> String {
         let mut terminal = Terminal::new(TestBackend::new(48, 8)).unwrap();
         terminal
             .draw(|f| {
@@ -112,6 +120,30 @@ mod tests {
     }
 
     #[test]
+    fn a_failure_levels_mark_is_drawn_in_the_chosen_form() {
+        use crate::ui::theme::tests::terminal_declaring;
+        use crate::ui::tokens::GLYPH_LEVEL_ERROR;
+        use cli_ui::GlyphForm;
+        let failed = PanelState::Failed(PanelFailure {
+            headline: "couldn't load books".into(),
+            reason: "HTTP 500".into(),
+            retry_key: "r",
+            cached: false,
+        });
+        for (declared, mark) in [
+            (None, GLYPH_LEVEL_ERROR.nerd),
+            (Some(GlyphForm::Unicode), GLYPH_LEVEL_ERROR.unicode),
+            (Some(GlyphForm::Ascii), GLYPH_LEVEL_ERROR.ascii),
+        ] {
+            let text = draw_in(&failed, &terminal_declaring(declared));
+            assert!(
+                text.contains(&format!("{mark} couldn't load books")),
+                "{declared:?}: {text}"
+            );
+        }
+    }
+
+    #[test]
     fn failed_is_loud_with_reason_and_retry_key() {
         let text = draw(&PanelState::Failed(PanelFailure {
             headline: "couldn't load books".into(),
@@ -119,7 +151,13 @@ mod tests {
             retry_key: "r",
             cached: false,
         }));
-        assert!(text.contains("✖ couldn't load books"), "{text}");
+        assert!(
+            text.contains(&format!(
+                "{} couldn't load books",
+                on_screen(Severity::Error.mark())
+            )),
+            "{text}"
+        );
         assert!(text.contains("identity.dev → HTTP 500"), "{text}");
         assert!(text.contains("retry"), "{text}");
         assert!(!text.contains("open last-cached"), "{text}");
@@ -142,7 +180,7 @@ mod tests {
             hint: Some("Log one with `a`".into()),
         });
         assert!(text.contains("Log one with `a`"), "{text}");
-        assert!(!text.contains("✖"), "{text}");
+        assert!(!text.contains(on_screen(Severity::Error.mark())), "{text}");
     }
 
     #[test]

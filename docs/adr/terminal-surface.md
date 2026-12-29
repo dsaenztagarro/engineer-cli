@@ -138,8 +138,24 @@ The rule itself is [cli-ui](https://github.com/dsaenztagarro/cli-ui)'s, shared b
 - A word that is none of the three is refused at load, naming the three, as every configuration error is.
 - A locale that is not UTF-8 draws ASCII whatever is declared; the locale is the first of `LC_ALL`, `LC_CTYPE` and `LANG` that is set and not empty, and none set overrules nothing.
 
-The client adds one test of its own, because the rule knows nothing of the output: output that is not a terminal never takes the icon-font form, and draws the Unicode form where the rule chose it, which is what the headless verbs have always printed.
+The client adds one test of its own, because the rule knows nothing of the output: output that is not a terminal never takes the icon-font form, and draws the Unicode form where the rule chose it.
+Piped output is the Unicode form it always was, except where ASCII is declared or the locale is not UTF-8, where it is ASCII; the icon-font form never reaches a pipe.
 Its reader may be a file, a log or another machine, none of which has said it has an icon font.
+
+### A glyph is a mark that carries a meaning, and no source spells one
+
+Status, level, work-state, key and pointer marks are glyphs: each is read from the generated module in the form the palette chose, and no other source file spells one.
+A status family, such as a timer's states, the queue's, the pace, a plan item's or a notification's level, is mapped once, from the status to the glyph decision and the ink it takes, in `src/ui/marks.rs`; the screen and the headless verb both read that one table, so the two cannot drift.
+A key in copy is named by its word, as the footer names it, so it needs no mark.
+
+Structure is not a glyph and stays typed: borders, the blocks of a meter, a sparkline and a bar, a bar's track and tick, and the header's breadcrumb.
+Copy keeps its dashes and ellipses as written, because the same sentence is printed to a pipe, where a script reads it as it always has, and routing every dash through the module would turn each sentence into a format call; a widget that cuts a text short and draws the ellipsis as a mark reads it from the palette.
+
+`tests/glyph_source.rs` holds the rule.
+It reads the glyph decisions from the vendored set and fails on any source file but the generated module that spells the icon-font or Unicode form of one, as itself or as an escape in any case and with any leading zeros, other than the two punctuation decisions; it fails on any private-use codepoint, in the basic plane or the supplementary one, whatever the set decides; comment lines are not scanned.
+A mark the token set lacks is a brief to the design repository, never a local literal.
+The shared layer's selection and cursor marks have one form each, so the set carries no decision for them: the guard holds them as it holds a decision, and each is spelled once, in the marks module, where the pointer before a list's chosen row and every input's cursor read it.
+The guard names each spelling it allows: those two declarations, and the partial blocks that end a bar, which are structure.
 
 ### Every screen sits in cli-ui's frame: a ribbon footer, two pending prefixes, and a row of views
 
@@ -170,6 +186,7 @@ The header, the view row and the footer are [cli-ui](https://github.com/dsaenzta
 - **A hand copy of the token set.** Nothing would say which revision the client holds, and nothing would catch an edit after the copy.
 - **Detecting an icon font.** No terminal reports its font, so any heuristic guesses wrong on someone's terminal with no way to say so.
 - **An environment variable as a second opt-out.** Two places to declare one preference, and a reader of the config file cannot see the one that won.
+- **Routing every dash and ellipsis in copy through the module.** The copy is shared with piped output, whose form does not change, so every sentence would become a format call for no reader's benefit.
 - **A view per screen.** A screen reached from a view is a place inside it, and sixteen tabs shorten to initials at any width.
 - **`]` and `[` to move between views.** Several screens already step weeks and pages with them.
 - **cli-ui's fixed-slot footer.** The other clients draw ribbons, and no design page draws slots for this one.
@@ -183,4 +200,4 @@ The header, the view row and the footer are [cli-ui](https://github.com/dsaenzta
 
 ## References
 
-`src/timer_cli.rs` · `src/messages.rs` · `src/ui/panel.rs`, `blocking.rs`, `search.rs` · `src/app/footer.rs`, `views.rs` · `src/editor.rs` · `src/ui/theme.rs` · `tests/tokens.rs` · `scripts/vendor-designs.sh` · [`AGENTS.md`](../../AGENTS.md) (vendoring the token set) · [cli-ui, which form is drawn](https://github.com/dsaenztagarro/cli-ui#which-form-is-drawn)
+`src/timer_cli.rs` · `src/messages.rs` · `src/ui/panel.rs`, `blocking.rs`, `search.rs` · `src/app/footer.rs`, `views.rs` · `src/editor.rs` · `src/ui/theme.rs`, `marks.rs` · `tests/tokens.rs`, `glyph_source.rs` · `scripts/vendor-designs.sh` · [`AGENTS.md`](../../AGENTS.md) (vendoring the token set) · [cli-ui, which form is drawn](https://github.com/dsaenztagarro/cli-ui#which-form-is-drawn)

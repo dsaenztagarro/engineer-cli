@@ -14,6 +14,7 @@ use crate::app::action::Action;
 use crate::app::footer::Keys;
 use crate::inbox_cli::{ACCEPTED, ACKNOWLEDGED, ALREADY_MOVED_ON, REJECTED};
 use crate::messages;
+use crate::ui::marks::{Severity, CHOICE_POINTER, CURSOR};
 use crate::ui::panel::{render_panel_state, PanelFailure, PanelState};
 use crate::ui::theme::Palette;
 use cli_ui::Level;
@@ -338,7 +339,7 @@ impl Inbox {
             .style(palette.emphasis()),
         )
         .row_highlight_style(palette.selection())
-        .highlight_symbol("▌ ");
+        .highlight_symbol(CHOICE_POINTER);
         let mut state = TableState::default();
         state.select(Some(self.selected));
         frame.render_stateful_widget(table, chunks[1], &mut state);
@@ -456,7 +457,7 @@ fn render_zero(
     let lines = vec![
         Line::from(""),
         Line::from(Span::styled(
-            "✓ Inbox clear.",
+            format!("{} Inbox clear.", Severity::Success.mark().text(palette)),
             Style::default()
                 .fg(palette.notice_success())
                 .add_modifier(Modifier::BOLD),
@@ -482,7 +483,7 @@ fn render_zero(
 fn render_reject(frame: &mut Frame, area: Rect, r: &Rejecting, palette: &Palette) {
     let mut lines: Vec<Line> = Vec::new();
     lines.push(Line::from(Span::styled(
-        format!("▌ {}", r.prompt),
+        format!("{CHOICE_POINTER}{}", r.prompt),
         palette.selection(),
     )));
     lines.push(Line::from(""));
@@ -494,7 +495,7 @@ fn render_reject(frame: &mut Frame, area: Rect, r: &Rejecting, palette: &Palette
                 .add_modifier(Modifier::BOLD),
         ),
         Span::styled(
-            " — it leaves the inbox. Add a reason so the automation learns, or ⏎ to reject.",
+            " — it leaves the inbox. Add a reason so the automation learns, or enter to reject.",
             palette.muted(),
         ),
     ]));
@@ -505,7 +506,7 @@ fn render_reject(frame: &mut Frame, area: Rect, r: &Rejecting, palette: &Palette
     )));
     lines.push(Line::from(vec![
         Span::raw(r.reason.clone()),
-        Span::styled("█", palette.muted()),
+        Span::styled(CURSOR, palette.muted()),
     ]));
     frame.render_widget(
         Paragraph::new(lines)
@@ -603,6 +604,7 @@ pub fn is_expiring_soon(t: &Task) -> bool {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::ui::theme::tests::on_screen;
     use std::time::Duration;
     use tokio::sync::mpsc;
     use url::Url;
@@ -996,7 +998,10 @@ mod tests {
         assert!(s.tasks.is_empty(), "no rows are invented on failure");
         let text = render(&mut s);
         assert!(
-            text.contains("✖ couldn't load the inbox"),
+            text.contains(&format!(
+                "{} couldn't load the inbox",
+                on_screen(Severity::Error.mark())
+            )),
             "loud failure: {text}"
         );
         assert!(text.contains("HTTP 500"), "names the reason: {text}");
@@ -1013,7 +1018,7 @@ mod tests {
         assert!(s.failure.is_some());
         feed(&mut s, &api, &tx, Action::InboxLoaded(vec![])).await;
         assert!(s.failure.is_none(), "a good read clears the Tier-2 failure");
-        assert!(!render(&mut s).contains("✖"));
+        assert!(!render(&mut s).contains(on_screen(Severity::Error.mark())));
     }
 
     #[tokio::test]
