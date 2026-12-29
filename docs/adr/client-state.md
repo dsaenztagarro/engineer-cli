@@ -2,7 +2,7 @@
 
 **Status:** Accepted · **Decision log:** [#211](https://github.com/dsaenztagarro/engineer-cli/issues/211)
 
-What the client may hold locally: nothing derived, pending write intents only until they sync, and the last-known timer as a read fallback.
+What the client may hold locally: nothing derived, pending write intents only until they sync, the last-known timer as a read fallback, and what the capture sweep sent.
 
 ## Context
 
@@ -89,6 +89,22 @@ It is never a second ledger — derived state stays derivable — and it is stit
 
 The read half (`src/timer_cache.rs`) is a small persisted cache, restored **only** on `ApiError::Transport`, so auth and server errors still propagate rather than being papered over with stale data.
 
+### What the capture sweep sent is a record of sends, never a copy of what was sent
+
+The sweep keeps, per session, the fingerprint it sent, the scope it decided and when; a session it could not send, with why; and how the last sweep ended.
+It never keeps a count, a token figure or a turn: those are the agents' stores' and the server's, and a later read asks them again.
+The record exists so an unchanged session is neither read nor sent again, and so a session once found personal or work keeps that scope after its directory is gone.
+A session's directory is kept only where the client must show it on this machine, and never leaves it.
+
+### The agents' stores are the queue for sessions; a session never rides the write queue
+
+A session is sent whole and replaces what the server held, so a body queued while offline would overwrite a newer one when it replays.
+A session not sent is simply sent by a later sweep from the store, as it then is; a transport failure or a "not now" answer ends the sweep, and a refusal of one session is recorded against that session and does not stop the others.
+
+### A background run never asks for a sign-in
+
+A run with no one at the terminal reads the stored refresh token and nothing else: with none, or one the server refuses, it records that a sign-in is needed and exits non-zero, having asked no server anything when there was no token to send.
+
 ### The refresh token is the one secret the client persists
 
 It lives in the OS keyring under the identity host; the access token stays in memory and is refreshed on demand, and no token is ever written to the log. Losing the process loses nothing a refresh cannot rebuild, and nothing on disk or in a log can act as the user.
@@ -100,8 +116,9 @@ It lives in the OS keyring under the identity host; the access token stays in me
 - **Refusing all writes offline.** It fails the honesty and glance-or-gesture bar for the client's headline case; it remains the correct answer for the live-only set above.
 - **Parking a divergence silently and draining the rest.** A diverged intent is loud, kept and resolvable; silence loses a segment.
 - **Halting the entire drain at the first divergence.** A diverged activity write would hold the timer stream hostage.
+- **Queuing each session's body in the offline write queue.** The store already holds every session, and a stale queued body would replace a newer one on replay.
 - **A token file beside the config.** A plaintext file any process of the user's can read, for no gain over the keyring the platforms already provide.
 
 ## References
 
-`src/queue/` · `src/timer_clock.rs` · `src/timer_cache.rs` · `src/app/screens/queue.rs` · `src/auth/`
+`src/queue/` · `src/timer_clock.rs` · `src/timer_cache.rs` · `src/app/screens/queue.rs` · `src/auth/` · `src/capture/`
