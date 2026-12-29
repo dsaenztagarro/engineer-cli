@@ -24,3 +24,17 @@ pub fn delete(account: &str) -> Result<()> {
         Err(e) => Err(e).context("delete keyring"),
     }
 }
+
+#[cfg(test)]
+mod tests {
+    use keyring::credential::CredentialPersistence;
+
+    #[test]
+    fn the_credential_store_outlives_the_process() {
+        let persistence = keyring::default::default_credential_builder().persistence();
+        assert!(
+            matches!(persistence, CredentialPersistence::UntilDelete),
+            "the store this build uses forgets a credential before it is deleted"
+        );
+    }
+}

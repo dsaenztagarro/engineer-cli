@@ -27,6 +27,7 @@ The design boundary: the design project draws the surface, and this repository h
 
 ### Fixed
 
+- **A sign-in outlives the command that made it.** `keyring` 3 links no platform store unless one is named, and fell back to an in-memory mock, so `engineer login` succeeded and the next command asked to sign in again. The macOS keychain and the Linux secret service are now compiled in, with libdbus built from source so a release build needs no system package (#236).
 - **An empty `NO_COLOR` no longer turns colour off in the headless verbs.** [no-color.org](https://no-color.org) turns colour off only when the variable is present and not an empty string; the headless verbs counted `NO_COLOR=` as set, while the screen counts it as unset. Both now read it the one way, so piped output and output with `NO_COLOR` set to a value are unchanged, and only a terminal with `NO_COLOR` set to the empty string now gets colour (#228).
 - **Design references that pointed at nothing.** Eight source comments named mockups from the web client's repository — `progress.html`, `navigation-bar.html`, `review.html`, `Activities.html`, `tokens.css` — that never existed here.
 

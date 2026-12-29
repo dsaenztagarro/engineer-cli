@@ -22,7 +22,7 @@ The release binaries need nothing.
 
 On first launch you'll land on a **Sign in** screen.
 Press `Enter`, complete the login in your browser, and you're dropped into the authenticated TUI.
-The refresh token is stored in your OS keyring; subsequent launches go straight in.
+The refresh token is stored in your OS keyring, the macOS keychain or the secret service on Linux; subsequent launches and commands go straight in.
 
 No config file, no client registration.
 The client identity is an OAuth **Client ID Metadata Document** (CIMD): the Engineer app serves a small JSON document at `/.well-known/oauth-client/engineer-cli.json`, and Identity fetches it to resolve the client.
