@@ -9,7 +9,7 @@ use crate::auth::TokenProvider;
 use crate::config::Config;
 use crate::messages;
 use crate::queue::QueuedClient;
-use crate::ui::theme::{headless_colour, paint, Ink};
+use crate::ui::theme::{paint, Ink, Palette};
 
 #[derive(Args)]
 pub struct LogArgs {
@@ -38,9 +38,9 @@ pub async fn run(cfg: &Config, args: LogArgs) -> Result<i32> {
     let token = provider.access_token().await?;
     let api = ApiClient::with_token(cfg.api_url.clone(), token);
     let queued = QueuedClient::new(&api).map_err(|e| color_eyre::eyre::eyre!(e.to_string()))?;
-    let colored = headless_colour();
+    let palette = Palette::headless(cfg.ui.glyphs);
 
-    let outcome = dispatch(&api, &queued, args, colored).await;
+    let outcome = dispatch(&api, &queued, args, palette).await;
     for line in &outcome.out {
         println!("{line}");
     }
@@ -74,7 +74,12 @@ impl Outcome {
     }
 }
 
-async fn dispatch(api: &ApiClient, queued: &QueuedClient, args: LogArgs, colored: bool) -> Outcome {
+async fn dispatch(
+    api: &ApiClient,
+    queued: &QueuedClient,
+    args: LogArgs,
+    palette: Palette,
+) -> Outcome {
     if args.minutes == 0 {
         return Outcome::refuse("--minutes must be greater than 0");
     }
@@ -86,11 +91,11 @@ async fn dispatch(api: &ApiClient, queued: &QueuedClient, args: LogArgs, colored
             args.kind,
             args.domain,
             args.json,
-            colored,
+            palette,
         )
         .await
     } else if let Some(query) = args.activity {
-        log_segment(api, queued, &query, args.minutes, args.json, colored).await
+        log_segment(api, queued, &query, args.minutes, args.json, palette).await
     } else {
         Outcome::refuse(
             "give a title to log a new activity, or --activity <match> to append to one",
@@ -107,7 +112,7 @@ async fn log_new(
     kind: Option<String>,
     domain: Option<i64>,
     json: bool,
-    colored: bool,
+    palette: Palette,
 ) -> Outcome {
     let create = ActivityCreate {
         title: title.to_string(),
@@ -138,11 +143,11 @@ async fn log_new(
                 .unwrap_or_default();
             let mut line = format!(
                 "{} logged \"{}\" · {minutes}m{extra}",
-                paint("●", Ink::Success, colored),
+                paint("●", Ink::Success, palette),
                 a.title,
             );
             if provisional {
-                line.push_str(&paint("  · queued (offline)", Ink::Muted, colored));
+                line.push_str(&paint("  · queued (offline)", Ink::Muted, palette));
             }
             Outcome::ok(line)
         }
@@ -158,7 +163,7 @@ async fn log_segment(
     query: &str,
     minutes: u32,
     json: bool,
-    colored: bool,
+    palette: Palette,
 ) -> Outcome {
     let candidate = match api.timer_candidates(Some(query)).await {
         Ok(list) => list.into_iter().next(),
@@ -192,11 +197,11 @@ async fn log_segment(
             }
             let mut line = format!(
                 "{} logged {minutes}m on \"{}\"",
-                paint("●", Ink::Success, colored),
+                paint("●", Ink::Success, palette),
                 candidate.title,
             );
             if provisional {
-                line.push_str(&paint("  · queued (offline)", Ink::Muted, colored));
+                line.push_str(&paint("  · queued (offline)", Ink::Muted, palette));
             }
             Outcome::ok(line)
         }
@@ -217,6 +222,7 @@ fn problem_text(e: ApiError) -> String {
 mod tests {
     use super::*;
     use crate::queue::IntentKind;
+    use crate::ui::theme::tests::piped;
     use url::Url;
     use wiremock::matchers::{body_partial_json, method, path, query_param};
     use wiremock::{Mock, MockServer, ResponseTemplate};
@@ -267,7 +273,7 @@ mod tests {
         let queued = queued_at(api, &dir);
         let mut args = args;
         args.json = json;
-        dispatch(api, &queued, args, false).await
+        dispatch(api, &queued, args, piped()).await
     }
 
     #[tokio::test]
@@ -358,7 +364,7 @@ mod tests {
             &api,
             &queued,
             args(Some("Raft leader election"), None, 20),
-            false,
+            piped(),
         )
         .await;
         assert_eq!(out.code, 0, "a title create is never refused offline");
@@ -392,7 +398,7 @@ mod tests {
 
         let mut args = args(Some("Raft"), None, 20);
         args.json = true;
-        let out = dispatch(&api, &queued, args, false).await;
+        let out = dispatch(&api, &queued, args, piped()).await;
         assert_eq!(out.code, 0);
         let v: serde_json::Value = serde_json::from_str(&out.out[0]).unwrap();
         assert!(
@@ -410,7 +416,7 @@ mod tests {
         let dir = scratch();
         let queued = queued_at(&api, &dir);
 
-        let out = dispatch(&api, &queued, args(None, Some("sicp"), 30), false).await;
+        let out = dispatch(&api, &queued, args(None, Some("sicp"), 30), piped()).await;
         assert_eq!(out.code, 1, "the fuzzy resolve is a live read");
         assert!(out.err[0].contains("offline"), "{}", out.err[0]);
         assert!(out.err[0].contains("can't resolve activity \"sicp\""));

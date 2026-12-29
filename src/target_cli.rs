@@ -9,7 +9,7 @@ use crate::auth::TokenProvider;
 use crate::config::Config;
 use crate::messages;
 use crate::queue::QueuedClient;
-use crate::ui::theme::{headless_colour, paint, Ink};
+use crate::ui::theme::{paint, Ink, Palette};
 
 #[derive(Args)]
 pub struct TargetArgs {
@@ -58,10 +58,10 @@ pub async fn run(cfg: &Config, args: TargetArgs) -> Result<i32> {
     let provider = TokenProvider::new(cfg.clone()).await?;
     let token = provider.access_token().await?;
     let api = ApiClient::with_token(cfg.api_url.clone(), token);
-    let colored = headless_colour();
+    let palette = Palette::headless(cfg.ui.glyphs);
 
     let queued = QueuedClient::new(&api).map_err(|e| color_eyre::eyre::eyre!(e.to_string()))?;
-    let outcome = dispatch(&api, &queued, args.cmd, args.json, colored).await?;
+    let outcome = dispatch(&api, &queued, args.cmd, args.json, palette).await?;
     for line in &outcome.out {
         println!("{line}");
     }
@@ -108,10 +108,10 @@ async fn dispatch(
     queued: &QueuedClient,
     cmd: Option<TargetCmd>,
     json: bool,
-    colored: bool,
+    palette: Palette,
 ) -> Result<Outcome, ApiError> {
     match cmd {
-        None => list(api, TargetState::Active, json, colored).await,
+        None => list(api, TargetState::Active, json, palette).await,
         Some(TargetCmd::List { all, retired }) => {
             let state = if retired {
                 TargetState::Retired
@@ -120,16 +120,16 @@ async fn dispatch(
             } else {
                 TargetState::Active
             };
-            list(api, state, json, colored).await
+            list(api, state, json, palette).await
         }
         Some(TargetCmd::Declare {
             domain,
             kind,
             intent,
             hours,
-        }) => declare(queued, domain, kind, intent, hours, json, colored).await,
-        Some(TargetCmd::Adjust { id, hours }) => adjust(queued, id, hours, json, colored).await,
-        Some(TargetCmd::Retire { id }) => retire(queued, id, json, colored).await,
+        }) => declare(queued, domain, kind, intent, hours, json, palette).await,
+        Some(TargetCmd::Adjust { id, hours }) => adjust(queued, id, hours, json, palette).await,
+        Some(TargetCmd::Retire { id }) => retire(queued, id, json, palette).await,
     }
 }
 
@@ -137,7 +137,7 @@ async fn list(
     api: &ApiClient,
     state: TargetState,
     json: bool,
-    colored: bool,
+    palette: Palette,
 ) -> Result<Outcome, ApiError> {
     let targets = match api.list_targets(state).await {
         Ok(list) => list.data,
@@ -153,7 +153,7 @@ async fn list(
         ));
     }
     Ok(Outcome::lines(
-        targets.iter().map(|t| plain_target(t, colored)).collect(),
+        targets.iter().map(|t| plain_target(t, palette)).collect(),
     ))
 }
 
@@ -164,7 +164,7 @@ async fn declare(
     intent: Option<String>,
     hours: f64,
     json: bool,
-    colored: bool,
+    palette: Palette,
 ) -> Result<Outcome, ApiError> {
     let scope = match resolve_scope(domain, kind, intent) {
         Ok(scope) => scope,
@@ -191,13 +191,13 @@ async fn declare(
             }
             let mut line = format!(
                 "{} declared {} · {}h/wk  (target {})",
-                paint("●", Ink::Success, colored),
+                paint("●", Ink::Success, palette),
                 t.scope.name(),
                 fmt_hours(t.hours_per_week),
                 t.id,
             );
             if out.is_provisional() {
-                line.push_str(&queued_suffix(colored));
+                line.push_str(&queued_suffix(palette));
             }
             Ok(Outcome::ok(line))
         }
@@ -205,8 +205,8 @@ async fn declare(
     }
 }
 
-fn queued_suffix(colored: bool) -> String {
-    paint("  · queued (offline)", Ink::Muted, colored)
+fn queued_suffix(palette: Palette) -> String {
+    paint("  · queued (offline)", Ink::Muted, palette)
 }
 
 async fn adjust(
@@ -214,7 +214,7 @@ async fn adjust(
     id: i64,
     hours: f64,
     json: bool,
-    colored: bool,
+    palette: Palette,
 ) -> Result<Outcome, ApiError> {
     if hours <= 0.0 {
         return Ok(Outcome::refuse("--hours must be greater than 0"));
@@ -236,13 +236,13 @@ async fn adjust(
             };
             let mut line = format!(
                 "{} adjusted {} → {}h/wk  (target {}){moved}",
-                paint("●", Ink::Accent, colored),
+                paint("●", Ink::Accent, palette),
                 t.scope.name(),
                 fmt_hours(t.hours_per_week),
                 t.id,
             );
             if out.is_provisional() {
-                line.push_str(&queued_suffix(colored));
+                line.push_str(&queued_suffix(palette));
             }
             Ok(Outcome::ok(line))
         }
@@ -254,7 +254,7 @@ async fn retire(
     queued: &QueuedClient,
     id: i64,
     json: bool,
-    colored: bool,
+    palette: Palette,
 ) -> Result<Outcome, ApiError> {
     match queued.retire_target(id).await {
         Ok(out) => {
@@ -268,12 +268,12 @@ async fn retire(
             }
             let mut line = format!(
                 "{} retired {} — history kept  (target {})",
-                paint("■", Ink::Muted, colored),
+                paint("■", Ink::Muted, palette),
                 t.scope.name(),
                 t.id,
             );
             if out.is_provisional() {
-                line.push_str(&queued_suffix(colored));
+                line.push_str(&queued_suffix(palette));
             }
             Ok(Outcome::ok(line))
         }
@@ -312,7 +312,7 @@ fn state_word(t: &TargetRef) -> &'static str {
     }
 }
 
-fn plain_target(t: &TargetRef, colored: bool) -> String {
+fn plain_target(t: &TargetRef, palette: Palette) -> String {
     let word = state_word(t);
     let color = match word {
         "active" => Ink::Accent,
@@ -324,7 +324,7 @@ fn plain_target(t: &TargetRef, colored: bool) -> String {
         t.axis,
         t.scope.name(),
         fmt_hours(t.hours_per_week),
-        paint(word, color, colored),
+        paint(word, color, palette),
     )
 }
 
@@ -371,6 +371,7 @@ fn fmt_hours(hours: f64) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::ui::theme::tests::piped;
     use url::Url;
     use wiremock::matchers::{body_partial_json, method, path, query_param};
     use wiremock::{Mock, MockServer, ResponseTemplate};
@@ -406,11 +407,11 @@ mod tests {
         api: &ApiClient,
         cmd: Option<TargetCmd>,
         json: bool,
-        colored: bool,
+        palette: Palette,
     ) -> Result<Outcome, ApiError> {
         let dir = scratch();
         let queued = queued_at(api, &dir);
-        dispatch(api, &queued, cmd, json, colored).await
+        dispatch(api, &queued, cmd, json, palette).await
     }
 
     fn dead_api() -> ApiClient {
@@ -443,7 +444,7 @@ mod tests {
     fn the_plain_row_is_id_axis_scope_hours_state_in_that_order() {
         let t: TargetRef = serde_json::from_value(target_json(42)).unwrap();
         assert_eq!(
-            plain_target(&t, false),
+            plain_target(&t, piped()),
             "42  domain  Distributed Systems  6h/wk  active"
         );
     }
@@ -470,7 +471,7 @@ mod tests {
                 hours: 6.0,
             }),
             false,
-            false,
+            piped(),
         )
         .await
         .unwrap();
@@ -497,7 +498,7 @@ mod tests {
                 hours: 6.0,
             }),
             false,
-            false,
+            piped(),
         )
         .await
         .unwrap();
@@ -518,7 +519,7 @@ mod tests {
             .mount(&server)
             .await;
 
-        let out = run_dispatch(&client(&server), None, true, false)
+        let out = run_dispatch(&client(&server), None, true, piped())
             .await
             .unwrap();
         let parsed: serde_json::Value = serde_json::from_str(&out.out[0]).unwrap();
@@ -545,7 +546,7 @@ mod tests {
             &client(&server),
             Some(TargetCmd::Adjust { id: 42, hours: 8.0 }),
             false,
-            false,
+            piped(),
         )
         .await
         .unwrap();
@@ -576,7 +577,7 @@ mod tests {
             &client(&server),
             Some(TargetCmd::Adjust { id: 42, hours: 8.0 }),
             false,
-            false,
+            piped(),
         )
         .await
         .unwrap();
@@ -602,7 +603,7 @@ mod tests {
                 hours: 6.0,
             }),
             false,
-            false,
+            piped(),
         )
         .await
         .unwrap();
@@ -627,7 +628,7 @@ mod tests {
             &queued,
             Some(TargetCmd::Adjust { id: 9, hours: 4.0 }),
             true,
-            false,
+            piped(),
         )
         .await
         .unwrap();
@@ -640,7 +641,7 @@ mod tests {
             &queued,
             Some(TargetCmd::Retire { id: 9 }),
             false,
-            false,
+            piped(),
         )
         .await
         .unwrap();

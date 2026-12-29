@@ -8,7 +8,7 @@ use crate::api::{ApiClient, ApiError, Timer};
 use crate::auth::TokenProvider;
 use crate::config::Config;
 use crate::queue::{self, view, Intent, IntentState, QueueStore, Resolution, Resolved};
-use crate::ui::theme::{headless_colour, paint, Ink};
+use crate::ui::theme::{paint, Ink, Palette};
 
 #[derive(Args)]
 pub struct QueueArgs {
@@ -68,11 +68,11 @@ pub async fn run(cfg: &Config, args: QueueArgs) -> Result<i32> {
     let token = provider.access_token().await?;
     let api = ApiClient::with_token(cfg.api_url.clone(), token);
     let store = QueueStore::open_default().map_err(|e| color_eyre::eyre::eyre!(e.to_string()))?;
-    let colored = headless_colour();
+    let palette = Palette::headless(cfg.ui.glyphs);
     let cached = crate::timer_cache::load().map(|s| s.timer);
 
     let editor = crate::editor::resolve_editor();
-    let outcome = dispatch(&api, &store, cached, args.cmd, args.json, colored, &editor).await?;
+    let outcome = dispatch(&api, &store, cached, args.cmd, args.json, palette, &editor).await?;
     for line in &outcome.out {
         println!("{line}");
     }
@@ -126,12 +126,12 @@ async fn dispatch(
     cached: Option<Timer>,
     cmd: Option<QueueCmd>,
     json: bool,
-    colored: bool,
+    palette: Palette,
     editor: &str,
 ) -> Result<Outcome, ApiError> {
     Ok(match cmd {
-        None => read(store, json, colored),
-        Some(QueueCmd::Sync) => sync(api, store, json, colored).await,
+        None => read(store, json, palette),
+        Some(QueueCmd::Sync) => sync(api, store, json, palette).await,
         Some(QueueCmd::Resolve {
             id,
             keep,
@@ -141,20 +141,20 @@ async fn dispatch(
             skip,
         }) => match (keep, edit, drop, skip) {
             (Some(keep), false, false, false) => {
-                resolve_cmd(api, store, cached.as_ref(), id, &keep, json, colored).await
+                resolve_cmd(api, store, cached.as_ref(), id, &keep, json, palette).await
             }
-            (None, true, false, false) => edit_cmd(api, store, id, json, colored, editor).await,
-            (None, false, true, false) => drop_cmd(api, store, id, force, json, colored).await,
-            (None, false, false, true) => skip_cmd(api, store, id, json, colored).await,
+            (None, true, false, false) => edit_cmd(api, store, id, json, palette, editor).await,
+            (None, false, true, false) => drop_cmd(api, store, id, force, json, palette).await,
+            (None, false, false, true) => skip_cmd(api, store, id, json, palette).await,
             _ => Outcome::refuse(
                 "pick exactly one resolution: --keep=local|server|both, --edit, --drop, or --skip",
             ),
         },
-        Some(QueueCmd::Drop { id, force }) => drop_cmd(api, store, id, force, json, colored).await,
+        Some(QueueCmd::Drop { id, force }) => drop_cmd(api, store, id, force, json, palette).await,
     })
 }
 
-fn read(store: &QueueStore, json: bool, colored: bool) -> Outcome {
+fn read(store: &QueueStore, json: bool, palette: Palette) -> Outcome {
     let intents = match store.intents() {
         Ok(intents) => intents,
         Err(e) => return Outcome::fail(e.to_string()),
@@ -177,14 +177,14 @@ fn read(store: &QueueStore, json: bool, colored: bool) -> Outcome {
     let mut out = vec![paint(
         &format!("{h_id:<5} {h_intent:<8} {h_target:<12} {h_age:<6} {h_state}"),
         Ink::Muted,
-        colored,
+        palette,
     )];
     for i in &intents {
         let r = view::row(i, now);
         let state = match &i.state {
-            IntentState::Pending => paint(r.state, Ink::Accent, colored),
-            IntentState::Diverged { .. } => paint(r.state, Ink::Danger, colored),
-            IntentState::Parked { .. } => paint(r.state, Ink::Muted, colored),
+            IntentState::Pending => paint(r.state, Ink::Accent, palette),
+            IntentState::Diverged { .. } => paint(r.state, Ink::Danger, palette),
+            IntentState::Parked { .. } => paint(r.state, Ink::Muted, palette),
         };
         out.push(format!(
             "{:<5} {:<8} {:<12} {:<6} {state}",
@@ -211,7 +211,7 @@ fn read(store: &QueueStore, json: bool, colored: bool) -> Outcome {
                     i.kind.word()
                 ),
                 Ink::Danger,
-                colored,
+                palette,
             ));
             out.push(paint(
                 &format!(
@@ -219,7 +219,7 @@ fn read(store: &QueueStore, json: bool, colored: bool) -> Outcome {
                     i.id
                 ),
                 Ink::Muted,
-                colored,
+                palette,
             ));
         }
     }
@@ -279,7 +279,7 @@ fn json_read(intents: &[Intent], now: i64) -> serde_json::Value {
     })
 }
 
-async fn sync(api: &ApiClient, store: &QueueStore, json: bool, colored: bool) -> Outcome {
+async fn sync(api: &ApiClient, store: &QueueStore, json: bool, palette: Palette) -> Outcome {
     let report = match queue::drain(api, store).await {
         Ok(report) => report,
         Err(e) => return Outcome::fail(format!("replay failed: {e}")),
@@ -308,7 +308,7 @@ async fn sync(api: &ApiClient, store: &QueueStore, json: bool, colored: bool) ->
     let line = if report.diverged {
         format!(
             "{} — the server disagrees; {} replayed · {} still queued behind the choice",
-            paint("✗ diverged", Ink::Danger, colored),
+            paint("✗ diverged", Ink::Danger, palette),
             report.replayed,
             report.remaining
         )
@@ -322,7 +322,7 @@ async fn sync(api: &ApiClient, store: &QueueStore, json: bool, colored: bool) ->
     } else if report.replayed > 0 {
         format!(
             "{} — {} replayed",
-            paint("✓ synced", Ink::Success, colored),
+            paint("✓ synced", Ink::Success, palette),
             report.replayed
         )
     } else {
@@ -345,7 +345,7 @@ async fn resolve_cmd(
     id: u64,
     keep: &str,
     json: bool,
-    colored: bool,
+    palette: Palette,
 ) -> Outcome {
     let Some(resolution) = Resolution::from_name(keep) else {
         // clap's value_parser already constrains this; belt and braces.
@@ -405,7 +405,7 @@ async fn resolve_cmd(
     let mut line = match resolved {
         Resolved::SwitchedToLocal => format!(
             "{} kept local — the server stopped & saved its session; yours took over",
-            paint("✓", Ink::Success, colored)
+            paint("✓", Ink::Success, palette)
         ),
         Resolved::SegmentWritten {
             segment_id,
@@ -413,11 +413,11 @@ async fn resolve_cmd(
             ..
         } => format!(
             "{} kept — {minutes}m written (segment {segment_id}); nothing lost",
-            paint("✓", Ink::Success, colored)
+            paint("✓", Ink::Success, palette)
         ),
         Resolved::Parked { count } => format!(
             "{} took server — {count} intent{} parked for review, nothing deleted",
-            paint("✓", Ink::Success, colored),
+            paint("✓", Ink::Success, palette),
             if count == 1 { "" } else { "s" }
         ),
     };
@@ -432,7 +432,7 @@ async fn edit_cmd(
     store: &QueueStore,
     id: u64,
     json: bool,
-    colored: bool,
+    palette: Palette,
     editor: &str,
 ) -> Outcome {
     let intent = match store.intents() {
@@ -485,12 +485,12 @@ async fn edit_cmd(
     let line = if still_diverged {
         format!(
             "{} edited, but the server still refuses — diverged again; edit once more, or --drop/--skip",
-            paint("✗", Ink::Danger, colored)
+            paint("✗", Ink::Danger, palette)
         )
     } else {
         format!(
             "{} edited — the corrected {} replayed ({replayed} landed)",
-            paint("✓", Ink::Success, colored),
+            paint("✓", Ink::Success, palette),
             updated.kind.word()
         )
     };
@@ -507,7 +507,7 @@ async fn drop_cmd(
     id: u64,
     force: bool,
     json: bool,
-    colored: bool,
+    palette: Palette,
 ) -> Outcome {
     if !force {
         return Outcome::refuse(
@@ -532,7 +532,7 @@ async fn drop_cmd(
     }
     let mut line = format!(
         "{} dropped — the queued {} left the queue; nothing was written",
-        paint("✓", Ink::Success, colored),
+        paint("✓", Ink::Success, palette),
         dropped.kind.word()
     );
     if let Some(n) = replayed.filter(|n| *n > 0) {
@@ -546,7 +546,7 @@ async fn skip_cmd(
     store: &QueueStore,
     id: u64,
     json: bool,
-    colored: bool,
+    palette: Palette,
 ) -> Outcome {
     let skipped = match queue::skip_intent(store, id) {
         Ok(skipped) => skipped,
@@ -566,7 +566,7 @@ async fn skip_cmd(
     }
     let mut line = format!(
         "{} skipped — the {} stays in the queue (parked), nothing lost",
-        paint("✓", Ink::Success, colored),
+        paint("✓", Ink::Success, palette),
         skipped.kind.word()
     );
     if let Some(n) = replayed.filter(|n| *n > 0) {
@@ -579,6 +579,7 @@ async fn skip_cmd(
 mod tests {
     use super::*;
     use crate::queue::IntentKind;
+    use crate::ui::theme::tests::{coloured, piped};
     use url::Url;
     use wiremock::matchers::{method, path};
     use wiremock::{Mock, MockServer, ResponseTemplate};
@@ -638,7 +639,7 @@ mod tests {
         diverge_first(&store);
 
         let danger = format!("\x1b[38;5;{}m", crate::ui::tokens::ERROR);
-        let out = read(&store, false, true).out;
+        let out = read(&store, false, coloured()).out;
         let (diverged, pending) = (&out[1], &out[2]);
         assert!(diverged.contains(&danger), "{diverged:?}");
         assert!(!pending.contains(&danger), "{pending:?}");
@@ -670,7 +671,7 @@ mod tests {
     async fn empty_queue_reads_calm_and_exits_zero() {
         let dir = scratch();
         let store = seeded(&dir, 0);
-        let outcome = dispatch(&dead_api(), &store, None, None, false, false, "false")
+        let outcome = dispatch(&dead_api(), &store, None, None, false, piped(), "false")
             .await
             .unwrap();
         assert_eq!(outcome.code, 0);
@@ -681,7 +682,7 @@ mod tests {
     async fn pending_intents_read_as_a_table_and_exit_queued() {
         let dir = scratch();
         let store = seeded(&dir, 2);
-        let outcome = dispatch(&dead_api(), &store, None, None, false, false, "false")
+        let outcome = dispatch(&dead_api(), &store, None, None, false, piped(), "false")
             .await
             .unwrap();
         assert_eq!(outcome.code, EXIT_QUEUED);
@@ -698,7 +699,7 @@ mod tests {
         let dir = scratch();
         let store = seeded(&dir, 2);
         diverge_first(&store);
-        let outcome = dispatch(&dead_api(), &store, None, None, false, false, "false")
+        let outcome = dispatch(&dead_api(), &store, None, None, false, piped(), "false")
             .await
             .unwrap();
         assert_eq!(outcome.code, EXIT_DIVERGED);
@@ -710,7 +711,7 @@ mod tests {
         let dir = scratch();
         let store = seeded(&dir, 2);
         diverge_first(&store);
-        let outcome = dispatch(&dead_api(), &store, None, None, true, false, "false")
+        let outcome = dispatch(&dead_api(), &store, None, None, true, piped(), "false")
             .await
             .unwrap();
         assert_eq!(outcome.code, EXIT_DIVERGED);
@@ -730,7 +731,7 @@ mod tests {
     async fn json_read_of_an_empty_queue_has_null_age() {
         let dir = scratch();
         let store = seeded(&dir, 0);
-        let outcome = dispatch(&dead_api(), &store, None, None, true, false, "false")
+        let outcome = dispatch(&dead_api(), &store, None, None, true, piped(), "false")
             .await
             .unwrap();
         assert_eq!(outcome.code, 0);
@@ -744,7 +745,7 @@ mod tests {
         let dir = scratch();
         let store = seeded(&dir, 1);
         std::fs::write(dir.join("queue.json"), "{not json").unwrap();
-        let outcome = dispatch(&dead_api(), &store, None, None, false, false, "false")
+        let outcome = dispatch(&dead_api(), &store, None, None, false, piped(), "false")
             .await
             .unwrap();
         assert_eq!(outcome.code, EXIT_FAILED);
@@ -771,7 +772,7 @@ mod tests {
             None,
             Some(QueueCmd::Sync),
             false,
-            false,
+            piped(),
             "false",
         )
         .await
@@ -791,7 +792,7 @@ mod tests {
             None,
             Some(QueueCmd::Sync),
             false,
-            false,
+            piped(),
             "false",
         )
         .await
@@ -810,7 +811,7 @@ mod tests {
             None,
             Some(QueueCmd::Sync),
             false,
-            false,
+            piped(),
             "false",
         )
         .await
@@ -840,7 +841,7 @@ mod tests {
             None,
             Some(QueueCmd::Sync),
             false,
-            false,
+            piped(),
             "false",
         )
         .await
@@ -870,7 +871,7 @@ mod tests {
             None,
             Some(QueueCmd::Sync),
             true,
-            false,
+            piped(),
             "false",
         )
         .await
@@ -925,7 +926,7 @@ mod tests {
                 };
             })
             .unwrap();
-        let outcome = dispatch(&dead_api(), &store, None, None, false, false, "false")
+        let outcome = dispatch(&dead_api(), &store, None, None, false, piped(), "false")
             .await
             .unwrap();
         assert_eq!(outcome.code, EXIT_DIVERGED);
@@ -968,7 +969,7 @@ mod tests {
             None,
             Some(resolve_keep(id, "local")),
             false,
-            false,
+            piped(),
             "false",
         )
         .await
@@ -993,7 +994,7 @@ mod tests {
             None,
             Some(resolve_keep(id, "server")),
             false,
-            false,
+            piped(),
             "false",
         )
         .await
@@ -1014,7 +1015,7 @@ mod tests {
         assert_eq!(intents.len(), 2, "kept, not deleted");
         assert!(intents.iter().all(Intent::is_parked));
 
-        let read = dispatch(&dead_api(), &store, None, None, false, false, "false")
+        let read = dispatch(&dead_api(), &store, None, None, false, piped(), "false")
             .await
             .unwrap();
         assert_eq!(read.code, 0, "parked-only is a calm queue");
@@ -1056,7 +1057,7 @@ mod tests {
             None,
             Some(resolve_keep(start.id, "both")),
             true,
-            false,
+            piped(),
             "false",
         )
         .await
@@ -1099,7 +1100,7 @@ mod tests {
             Some(cached_running()),
             Some(resolve_keep(stop.id, "local")),
             false,
-            false,
+            piped(),
             "false",
         )
         .await
@@ -1122,7 +1123,7 @@ mod tests {
             None,
             Some(resolve_keep(99, "server")),
             false,
-            false,
+            piped(),
             "false",
         )
         .await
@@ -1138,7 +1139,7 @@ mod tests {
             None,
             Some(resolve_keep(id, "local")),
             false,
-            false,
+            piped(),
             "false",
         )
         .await
@@ -1179,7 +1180,7 @@ mod tests {
             })
             .unwrap();
 
-        let outcome = dispatch(&dead_api(), &store, None, None, true, false, "false")
+        let outcome = dispatch(&dead_api(), &store, None, None, true, piped(), "false")
             .await
             .unwrap();
         let v: serde_json::Value = serde_json::from_str(&outcome.out[0]).unwrap();
@@ -1209,7 +1210,7 @@ mod tests {
         let dir = scratch();
         let store = seeded(&dir, 1);
         diverge_first(&store);
-        let outcome = dispatch(&dead_api(), &store, None, None, true, false, "false")
+        let outcome = dispatch(&dead_api(), &store, None, None, true, piped(), "false")
             .await
             .unwrap();
         let v: serde_json::Value = serde_json::from_str(&outcome.out[0]).unwrap();
@@ -1238,7 +1239,7 @@ mod tests {
             None,
             Some(QueueCmd::Sync),
             false,
-            false,
+            piped(),
             "false",
         )
         .await
@@ -1294,7 +1295,7 @@ mod tests {
             None,
             Some(resolve_gesture(id, true, false, false, false)),
             false,
-            false,
+            piped(),
             editor.to_str().unwrap(),
         )
         .await
@@ -1319,7 +1320,7 @@ mod tests {
             None,
             Some(resolve_gesture(id, true, false, false, false)),
             false,
-            false,
+            piped(),
             "false",
         )
         .await
@@ -1344,7 +1345,7 @@ mod tests {
             None,
             Some(resolve_gesture(id, false, true, false, false)),
             false,
-            false,
+            piped(),
             "false",
         )
         .await
@@ -1359,7 +1360,7 @@ mod tests {
             None,
             Some(resolve_gesture(id, false, true, true, false)),
             true,
-            false,
+            piped(),
             "false",
         )
         .await
@@ -1385,7 +1386,7 @@ mod tests {
             None,
             Some(QueueCmd::Drop { id, force: false }),
             false,
-            false,
+            piped(),
             "false",
         )
         .await
@@ -1400,7 +1401,7 @@ mod tests {
             None,
             Some(QueueCmd::Drop { id, force: true }),
             true,
-            false,
+            piped(),
             "false",
         )
         .await
@@ -1423,7 +1424,7 @@ mod tests {
             None,
             Some(QueueCmd::Drop { id, force: true }),
             false,
-            false,
+            piped(),
             "false",
         )
         .await
@@ -1447,7 +1448,7 @@ mod tests {
             None,
             Some(resolve_gesture(id, false, false, false, true)),
             false,
-            false,
+            piped(),
             "false",
         )
         .await
@@ -1464,7 +1465,7 @@ mod tests {
         assert_eq!(intents.len(), 1, "kept in the queue");
         assert!(intents[0].is_parked());
 
-        let read = dispatch(&dead_api(), &store, None, None, false, false, "false")
+        let read = dispatch(&dead_api(), &store, None, None, false, piped(), "false")
             .await
             .unwrap();
         assert_eq!(read.code, 0, "skipped-only is a calm queue");
@@ -1480,7 +1481,7 @@ mod tests {
             None,
             Some(resolve_gesture(id, false, false, false, false)),
             false,
-            false,
+            piped(),
             "false",
         )
         .await
@@ -1520,7 +1521,7 @@ mod tests {
             None,
             Some(resolve_gesture(id, true, false, false, false)),
             true,
-            false,
+            piped(),
             editor.to_str().unwrap(),
         )
         .await
@@ -1537,7 +1538,7 @@ mod tests {
         let store = seeded(&dir, 1);
         diverge_first(&store);
 
-        let plain = dispatch(&dead_api(), &store, None, None, false, false, "false")
+        let plain = dispatch(&dead_api(), &store, None, None, false, piped(), "false")
             .await
             .unwrap();
         assert!(
@@ -1546,7 +1547,7 @@ mod tests {
             plain.out
         );
 
-        let painted = dispatch(&dead_api(), &store, None, None, false, true, "false")
+        let painted = dispatch(&dead_api(), &store, None, None, false, coloured(), "false")
             .await
             .unwrap();
         assert!(painted.out.iter().any(|l| l.contains("\x1b[38;5;")));

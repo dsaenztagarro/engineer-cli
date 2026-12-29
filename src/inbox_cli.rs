@@ -10,7 +10,7 @@ use crate::api::{ApiClient, ApiError, CaptureSource, Task};
 use crate::auth::TokenProvider;
 use crate::config::Config;
 use crate::messages;
-use crate::ui::theme::{headless_colour, paint, Ink};
+use crate::ui::theme::{paint, Ink, Palette};
 
 /// Shared with the TUI inbox screen, so both surfaces confirm a verb in one word.
 pub const ACCEPTED: &str = "accepted";
@@ -66,7 +66,7 @@ pub async fn run(cfg: &Config, args: InboxArgs) -> Result<i32> {
     let provider = TokenProvider::new(cfg.clone()).await?;
     let token = provider.access_token().await?;
     let api = ApiClient::with_token(cfg.api_url.clone(), token);
-    let colored = headless_colour();
+    let palette = Palette::headless(cfg.ui.glyphs);
 
     // The interactive confirm can't go through the buffered `dispatch`: the
     // trust statement must be flushed before the y/N is read.
@@ -77,11 +77,11 @@ pub async fn run(cfg: &Config, args: InboxArgs) -> Result<i32> {
     }) = &args.cmd
     {
         if std::io::stdin().is_terminal() {
-            return connect_interactive(&api, key, feed_url.as_deref(), args.json, colored).await;
+            return connect_interactive(&api, key, feed_url.as_deref(), args.json, palette).await;
         }
     }
 
-    let outcome = dispatch(&api, args.cmd, args.json, colored).await;
+    let outcome = dispatch(&api, args.cmd, args.json, palette).await;
     for line in &outcome.out {
         println!("{line}");
     }
@@ -129,44 +129,44 @@ impl Outcome {
     }
 }
 
-async fn dispatch(api: &ApiClient, cmd: Option<InboxCmd>, json: bool, colored: bool) -> Outcome {
+async fn dispatch(api: &ApiClient, cmd: Option<InboxCmd>, json: bool, palette: Palette) -> Outcome {
     match cmd {
-        None => list(api, json, colored).await,
+        None => list(api, json, palette).await,
         Some(InboxCmd::Accept { id }) => {
-            act(api.complete_task(id).await, ACCEPTED, id, json, colored)
+            act(api.complete_task(id).await, ACCEPTED, id, json, palette)
         }
         Some(InboxCmd::Reject { id, reason }) => act(
             api.reject_task(id, reason).await,
             REJECTED,
             id,
             json,
-            colored,
+            palette,
         ),
         Some(InboxCmd::Ack { id }) => act(
             api.acknowledge_task(id).await,
             ACKNOWLEDGED,
             id,
             json,
-            colored,
+            palette,
         ),
         Some(InboxCmd::Show { id }) => match api.get_task(id).await {
             Ok(t) if json => Outcome::ok(to_json(&t)),
-            Ok(t) => Outcome::lines(show_lines(&t, colored)),
+            Ok(t) => Outcome::lines(show_lines(&t, palette)),
             Err(e) => refuse_problem(e),
         },
-        Some(InboxCmd::Sources) => sources(api, json, colored).await,
+        Some(InboxCmd::Sources) => sources(api, json, palette).await,
         // `yes` is the resolved gate here: `run` routes an interactive TTY
         // confirm to `connect_interactive` and only reaches this arm
         // non-interactively (so `--yes` is the whole gate).
         Some(InboxCmd::Connect { key, feed_url, yes }) => {
-            connect_dispatch(api, &key, feed_url.as_deref(), yes, json, colored).await
+            connect_dispatch(api, &key, feed_url.as_deref(), yes, json, palette).await
         }
-        Some(InboxCmd::Disconnect { key }) => disconnect(api, &key, json, colored).await,
-        Some(InboxCmd::Sync { key }) => sync(api, &key, json, colored).await,
+        Some(InboxCmd::Disconnect { key }) => disconnect(api, &key, json, palette).await,
+        Some(InboxCmd::Sync { key }) => sync(api, &key, json, palette).await,
     }
 }
 
-async fn list(api: &ApiClient, json: bool, colored: bool) -> Outcome {
+async fn list(api: &ApiClient, json: bool, palette: Palette) -> Outcome {
     let tasks = match api.list_pending_tasks().await {
         Ok(t) => t,
         Err(e) => return refuse_problem(e),
@@ -175,18 +175,24 @@ async fn list(api: &ApiClient, json: bool, colored: bool) -> Outcome {
         return Outcome::ok(to_json(&tasks));
     }
     if tasks.is_empty() {
-        return Outcome::ok(paint("inbox clear ✓", Ink::Success, colored));
+        return Outcome::ok(paint("inbox clear ✓", Ink::Success, palette));
     }
     let mut out = vec![paint(
         &format!("{} pending", tasks.len()),
         Ink::Muted,
-        colored,
+        palette,
     )];
-    out.extend(tasks.iter().map(|t| task_line(t, colored)));
+    out.extend(tasks.iter().map(|t| task_line(t, palette)));
     Outcome::lines(out)
 }
 
-fn act(result: Result<Task, ApiError>, verb: &str, id: i64, json: bool, colored: bool) -> Outcome {
+fn act(
+    result: Result<Task, ApiError>,
+    verb: &str,
+    id: i64,
+    json: bool,
+    palette: Palette,
+) -> Outcome {
     match result {
         Ok(t) if json => Outcome::ok(to_json(&t)),
         Ok(_) => {
@@ -195,7 +201,7 @@ fn act(result: Result<Task, ApiError>, verb: &str, id: i64, json: bool, colored:
                 "accepted" => ("●", Ink::Success),
                 _ => ("●", Ink::Accent),
             };
-            Outcome::ok(format!("{} {verb} #{id}", paint(glyph, color, colored)))
+            Outcome::ok(format!("{} {verb} #{id}", paint(glyph, color, palette)))
         }
         Err(ApiError::Problem { status: 422, .. }) => {
             Outcome::refuse(format!("#{id} already moved on — re-run `engineer inbox`"))
@@ -206,7 +212,7 @@ fn act(result: Result<Task, ApiError>, verb: &str, id: i64, json: bool, colored:
 
 // ---- the git-source connect flow (`/api/v1/capture/sources`, engineer's api-wire record)
 
-async fn sources(api: &ApiClient, json: bool, colored: bool) -> Outcome {
+async fn sources(api: &ApiClient, json: bool, palette: Palette) -> Outcome {
     let sources = match api.list_capture_sources().await {
         Ok(s) => s,
         Err(e) => return Outcome::refuse(problem_reason(e)),
@@ -221,7 +227,7 @@ async fn sources(api: &ApiClient, json: bool, colored: bool) -> Outcome {
     for s in &sources {
         out.push(format!(
             "{}  {}",
-            paint(&source_state(s), state_color(s), colored),
+            paint(&source_state(s), state_color(s), palette),
             s.name
         ));
         match &s.requirement {
@@ -230,12 +236,12 @@ async fn sources(api: &ApiClient, json: bool, colored: bool) -> Outcome {
                 if let Some(url) = &req.url {
                     hint.push_str(&format!(" → {url}"));
                 }
-                out.push(paint(&hint, Ink::Muted, colored));
+                out.push(paint(&hint, Ink::Muted, palette));
             }
             None => out.push(paint(
                 &format!("    reads {}", s.trust.reads),
                 Ink::Muted,
-                colored,
+                palette,
             )),
         }
     }
@@ -248,7 +254,7 @@ async fn connect_dispatch(
     feed_url: Option<&str>,
     proceed: bool,
     json: bool,
-    colored: bool,
+    palette: Palette,
 ) -> Outcome {
     let source = match load_source(api, key).await {
         Ok(Some(s)) => s,
@@ -262,11 +268,11 @@ async fn connect_dispatch(
     let mut out = if json {
         Vec::new()
     } else {
-        trust_lines(&source, colored)
+        trust_lines(&source, palette)
     };
 
     if !source.connectable {
-        out.extend(requirement_lines(&source, colored));
+        out.extend(requirement_lines(&source, palette));
         return Outcome::refuse_after(
             out,
             format!(
@@ -287,7 +293,7 @@ async fn connect_dispatch(
         Ok(s) => {
             out.push(format!(
                 "{} connected · {} — drafts flow into your inbox",
-                paint("●", Ink::Success, colored),
+                paint("●", Ink::Success, palette),
                 s.name
             ));
             Outcome::lines(out)
@@ -301,7 +307,7 @@ async fn connect_interactive(
     key: &str,
     feed_url: Option<&str>,
     json: bool,
-    colored: bool,
+    palette: Palette,
 ) -> Result<i32> {
     let source = match load_source(api, key).await {
         Ok(Some(s)) => s,
@@ -315,11 +321,11 @@ async fn connect_interactive(
         }
     };
 
-    for line in trust_lines(&source, colored) {
+    for line in trust_lines(&source, palette) {
         println!("{line}");
     }
     if !source.connectable {
-        for line in requirement_lines(&source, colored) {
+        for line in requirement_lines(&source, palette) {
             println!("{line}");
         }
         eprintln!(
@@ -343,7 +349,7 @@ async fn connect_interactive(
         Ok(s) if json => Outcome::ok(to_json(&s)),
         Ok(s) => Outcome::ok(format!(
             "{} connected · {} — drafts flow into your inbox",
-            paint("●", Ink::Success, colored),
+            paint("●", Ink::Success, palette),
             s.name
         )),
         Err(e) => Outcome::refuse(connect_problem(e)),
@@ -357,24 +363,24 @@ async fn connect_interactive(
     Ok(outcome.code)
 }
 
-async fn disconnect(api: &ApiClient, key: &str, json: bool, colored: bool) -> Outcome {
+async fn disconnect(api: &ApiClient, key: &str, json: bool, palette: Palette) -> Outcome {
     match api.disconnect_capture_source(key).await {
         Ok(s) if json => Outcome::ok(to_json(&s)),
         Ok(s) => Outcome::ok(format!(
             "{} disconnected · {} — captured drafts kept",
-            paint("■", Ink::Muted, colored),
+            paint("■", Ink::Muted, palette),
             s.name
         )),
         Err(e) => refuse_problem(e),
     }
 }
 
-async fn sync(api: &ApiClient, key: &str, json: bool, colored: bool) -> Outcome {
+async fn sync(api: &ApiClient, key: &str, json: bool, palette: Palette) -> Outcome {
     match api.sync_capture_source(key).await {
         Ok(q) if json => Outcome::ok(to_json(&q)),
         Ok(q) => Outcome::ok(format!(
             "{} sync queued · {}",
-            paint("●", Ink::Accent, colored),
+            paint("●", Ink::Accent, palette),
             q.key
         )),
         Err(e) => refuse_problem(e),
@@ -387,12 +393,12 @@ async fn load_source(api: &ApiClient, key: &str) -> Result<Option<CaptureSource>
 }
 
 /// Verbatim from the payload: the copy is contract.
-fn trust_lines(source: &CaptureSource, colored: bool) -> Vec<String> {
+fn trust_lines(source: &CaptureSource, palette: Palette) -> Vec<String> {
     vec![
         paint(
             &format!("{} · what it reads", source.name),
             Ink::Muted,
-            colored,
+            palette,
         ),
         format!("  reads        {}", source.trust.reads),
         format!("  never reads  {}", source.trust.never_reads),
@@ -400,20 +406,20 @@ fn trust_lines(source: &CaptureSource, colored: bool) -> Vec<String> {
     ]
 }
 
-fn requirement_lines(source: &CaptureSource, colored: bool) -> Vec<String> {
+fn requirement_lines(source: &CaptureSource, palette: Palette) -> Vec<String> {
     let Some(req) = &source.requirement else {
         return Vec::new();
     };
     let mut lines = vec![paint(
         &format!("  needs {}", req.detail),
         Ink::Warn,
-        colored,
+        palette,
     )];
     if let Some(url) = &req.url {
         lines.push(paint(
             &format!("  connect it on the web → {url}"),
             Ink::Muted,
-            colored,
+            palette,
         ));
     }
     lines
@@ -453,7 +459,7 @@ fn state_color(s: &CaptureSource) -> Ink {
     }
 }
 
-fn task_line(t: &Task, colored: bool) -> String {
+fn task_line(t: &Task, palette: Palette) -> String {
     let prompt = t.prompt.as_deref().unwrap_or("(draft)");
     let who = t
         .entity
@@ -461,46 +467,46 @@ fn task_line(t: &Task, colored: bool) -> String {
         .and_then(|e| e.name.as_deref())
         .map(|n| format!("  · {n}"))
         .unwrap_or_default();
-    let exp = expires_badge(t, colored);
+    let exp = expires_badge(t, palette);
     format!(
         "{}  {prompt}{who}{exp}",
-        paint(&format!("#{}", t.id), Ink::Accent, colored)
+        paint(&format!("#{}", t.id), Ink::Accent, palette)
     )
 }
 
-fn show_lines(t: &Task, colored: bool) -> Vec<String> {
+fn show_lines(t: &Task, palette: Palette) -> Vec<String> {
     let mut out = vec![paint(
         &format!("#{} · {}", t.id, t.status),
         Ink::Muted,
-        colored,
+        palette,
     )];
     if let Some(p) = &t.prompt {
         out.push(p.clone());
     }
     if let Some(name) = t.entity.as_ref().and_then(|e| e.name.as_deref()) {
-        out.push(paint(&format!("entity: {name}"), Ink::Muted, colored));
+        out.push(paint(&format!("entity: {name}"), Ink::Muted, palette));
     }
     if !t.context.is_null() {
         out.push(paint(
             &format!("context: {}", t.context),
             Ink::Muted,
-            colored,
+            palette,
         ));
     }
-    let exp = expires_badge(t, colored);
+    let exp = expires_badge(t, palette);
     if !exp.is_empty() {
         out.push(exp.trim_start().to_string());
     }
     out
 }
 
-fn expires_badge(t: &Task, colored: bool) -> String {
+fn expires_badge(t: &Task, palette: Palette) -> String {
     let Some(expires) = t.expires_at else {
         return String::new();
     };
     let secs = expires.as_second() - Timestamp::now().as_second();
     if secs <= 0 {
-        return format!(" · {}", paint("expired", Ink::Warn, colored));
+        return format!(" · {}", paint("expired", Ink::Warn, palette));
     }
     let text = if secs >= 48 * 3600 {
         format!("expires {}d", secs / 86_400)
@@ -509,7 +515,7 @@ fn expires_badge(t: &Task, colored: bool) -> String {
     } else {
         format!("expires {}m", (secs / 60).max(1))
     };
-    format!(" · {}", paint(&text, Ink::Muted, colored))
+    format!(" · {}", paint(&text, Ink::Muted, palette))
 }
 
 fn to_json<T: serde::Serialize>(value: &T) -> String {
@@ -539,6 +545,7 @@ fn problem_reason(e: ApiError) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::ui::theme::tests::piped;
     use url::Url;
     use wiremock::matchers::{body_json, method, path};
     use wiremock::{Mock, MockServer, ResponseTemplate};
@@ -606,7 +613,7 @@ mod tests {
             .mount(&server)
             .await;
 
-        let out = dispatch(&client(&server), None, false, false).await;
+        let out = dispatch(&client(&server), None, false, piped()).await;
         assert_eq!(out.code, 0);
         assert!(out.out[0].contains("1 pending"));
         assert!(out.out[1].contains("#42") && out.out[1].contains("fix parser"));
@@ -623,7 +630,7 @@ mod tests {
             })))
             .mount(&server)
             .await;
-        let out = dispatch(&client(&server), None, false, false).await;
+        let out = dispatch(&client(&server), None, false, piped()).await;
         assert!(out.out[0].contains("inbox clear"));
     }
 
@@ -641,7 +648,7 @@ mod tests {
             &client(&server),
             Some(InboxCmd::Accept { id: 7 }),
             false,
-            false,
+            piped(),
         )
         .await;
         assert_eq!(ok.code, 0);
@@ -659,7 +666,7 @@ mod tests {
             &client(&server2),
             Some(InboxCmd::Accept { id: 8 }),
             false,
-            false,
+            piped(),
         )
         .await;
         assert_eq!(stale.code, 1);
@@ -676,7 +683,7 @@ mod tests {
             serde_json::json!([git_source(false, false), calendar_source(true)]),
         )
         .await;
-        let out = dispatch(&client(&server), Some(InboxCmd::Sources), false, false).await;
+        let out = dispatch(&client(&server), Some(InboxCmd::Sources), false, piped()).await;
         assert_eq!(out.code, 0);
         let text = out.out.join("\n");
         assert!(text.contains("needs GitHub"), "git state: {text}");
@@ -709,7 +716,7 @@ mod tests {
                 yes: false,
             }),
             false,
-            false,
+            piped(),
         )
         .await;
         assert_eq!(out.code, 1);
@@ -744,7 +751,7 @@ mod tests {
                 yes: true,
             }),
             false,
-            false,
+            piped(),
         )
         .await;
         assert_eq!(out.code, 0);
@@ -770,7 +777,7 @@ mod tests {
                 yes: true,
             }),
             false,
-            false,
+            piped(),
         )
         .await;
         assert_eq!(out.code, 1);
@@ -811,7 +818,7 @@ mod tests {
                 yes: true,
             }),
             false,
-            false,
+            piped(),
         )
         .await;
         assert_eq!(out.code, 0);
@@ -840,7 +847,7 @@ mod tests {
                 yes: true,
             }),
             false,
-            false,
+            piped(),
         )
         .await;
         assert_eq!(out.code, 1);
@@ -863,7 +870,7 @@ mod tests {
                 yes: true,
             }),
             false,
-            false,
+            piped(),
         )
         .await;
         assert_eq!(out.code, 1);
@@ -883,7 +890,7 @@ mod tests {
             &client(&server),
             Some(InboxCmd::Disconnect { key: "git".into() }),
             false,
-            false,
+            piped(),
         )
         .await;
         assert_eq!(out.code, 0);
@@ -906,7 +913,7 @@ mod tests {
                 key: "calendar".into(),
             }),
             false,
-            false,
+            piped(),
         )
         .await;
         assert_eq!(ok.code, 0);
@@ -925,7 +932,7 @@ mod tests {
             &client(&server2),
             Some(InboxCmd::Sync { key: "git".into() }),
             false,
-            false,
+            piped(),
         )
         .await;
         assert_eq!(refused.code, 1);
