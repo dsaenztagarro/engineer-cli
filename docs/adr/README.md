@@ -9,7 +9,7 @@ Each record answers the question a future maintainer actually asks — *why is i
 | [Scope](scope.md) | what earns a place in the terminal versus the web; the design boundary and where design content lives | [#209](https://github.com/dsaenztagarro/engineer-cli/issues/209) |
 | [Terminal surface](terminal-surface.md) | the TUI and headless contract; the three message tiers; one spelling per outcome; `$EDITOR` for prose; the palette pipeline | [#210](https://github.com/dsaenztagarro/engineer-cli/issues/210) |
 | [Client state](client-state.md) | derived, never stored; the offline write queue; the read cache | [#211](https://github.com/dsaenztagarro/engineer-cli/issues/211) |
-| [Release](release.md) | how the binary is built and shipped: the generated release workflow and how it reaches a private dependency | not yet opened |
+| [Release](release.md) | how the binary is built and shipped: the generated release workflow and how it reaches a private dependency | [#234](https://github.com/dsaenztagarro/engineer-cli/issues/234) |
 
 A record is named for its theme, not numbered: it is amended in place, so an order of creation says nothing, and a citation reads as the theme it points at — code cites "the client-state record", never a number.
 A theme is drawn wide enough that the next decision in its area lands in it; a decision that fits none is a new theme, and its record argues, in its own context section, which themes were considered and why the decision fits none of them.
