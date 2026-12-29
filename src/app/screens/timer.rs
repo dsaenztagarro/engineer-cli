@@ -21,8 +21,8 @@ use crate::queue::{
     Intent, IntentKind, IntentState, QueueStore, Resolution, Resolved, WriteOutcome,
 };
 use crate::ui::marks::{
-    Mark, QueueState, Severity, TimerState, WorkState, CHOICE_POINTER, CHOSEN, PIP_DONE, PIP_NOW,
-    PIP_OPEN, UNCHOSEN,
+    with_cursor, Mark, QueueState, Severity, TimerState, WorkState, CHOICE_POINTER, CHOSEN,
+    PIP_DONE, PIP_NOW, PIP_OPEN, UNCHOSEN,
 };
 use crate::ui::theme::Palette;
 use crate::ui::widgets;
@@ -1405,7 +1405,7 @@ impl Timer {
             Line::from(""),
             Line::from(vec![
                 Span::raw("bind to  "),
-                Span::styled(format!("{}_", self.query), palette.emphasis()),
+                Span::styled(with_cursor(&self.query), palette.emphasis()),
             ]),
         ];
         frame.render_widget(Paragraph::new(header), rows[0]);
@@ -1804,7 +1804,7 @@ impl Timer {
             Line::from(""),
             Line::from(vec![
                 Span::raw("bind to  "),
-                Span::styled(format!("{}_", self.query), palette.emphasis()),
+                Span::styled(with_cursor(&self.query), palette.emphasis()),
             ]),
         ];
         frame.render_widget(Paragraph::new(header), rows[0]);
@@ -3129,6 +3129,43 @@ mod tests {
         feed(&mut s, &api, &tx, Action::TimerBindSubmit).await;
         feed(&mut s, &api, &tx, Action::TimerBindSubmit).await;
         assert!(s.panel.is_none());
+    }
+
+    #[tokio::test]
+    async fn both_bind_to_prompts_end_the_query_in_the_cursor_mark() {
+        use crate::ui::marks::CURSOR;
+        use ratatui::{backend::TestBackend, Terminal};
+
+        for (bound, label) in [(false, "the bind panel"), (true, "the start panel")] {
+            let (mut s, api, tx) = setup();
+            feed(
+                &mut s,
+                &api,
+                &tx,
+                Action::TimerLoaded(Box::new(snapshot(serde_json::json!({
+                    "running": true, "bound": bound, "label": "Read DDIA ch.7",
+                    "elapsed_seconds": 3134
+                })))),
+            )
+            .await;
+            feed(&mut s, &api, &tx, Action::TimerBindBegin).await;
+            for c in "raft".chars() {
+                feed(&mut s, &api, &tx, Action::TimerBindInput(c)).await;
+            }
+            let mut terminal = Terminal::new(TestBackend::new(100, 32)).unwrap();
+            terminal
+                .draw(|f| s.render(f, f.area(), &crate::ui::theme::tests::coloured()))
+                .unwrap();
+            let text: String = terminal
+                .backend()
+                .buffer()
+                .content()
+                .iter()
+                .map(|c| c.symbol())
+                .collect();
+            assert!(text.contains(&format!("raft{CURSOR}")), "{label}: {text}");
+            assert!(!text.contains("raft_"), "{label}: {text}");
+        }
     }
 
     #[tokio::test]

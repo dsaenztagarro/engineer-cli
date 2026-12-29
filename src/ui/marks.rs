@@ -292,6 +292,11 @@ pub const CHOICE_POINTER: &str = "▌ ";
 /// for the same reason as the pointer.
 pub const CURSOR: &str = "▊";
 
+/// A field's text with the cursor after it.
+pub fn with_cursor(text: &str) -> String {
+    format!("{text}{CURSOR}")
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

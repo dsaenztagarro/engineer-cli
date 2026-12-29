@@ -12,9 +12,11 @@
 //! and is not scanned. Comment lines are not scanned, since a comment names a
 //! glyph without drawing it.
 //! The two punctuation decisions, the dash and the ellipsis, are copy: the
-//! same sentence is printed to a pipe, whose form never changes, so they stay
-//! as written, and a widget that draws either as a mark reads it from the
-//! palette.
+//! same sentence is printed to a pipe, where a script reads it as it always
+//! has, so they stay as written, and a widget that draws either as a mark
+//! reads it from the palette.
+//! A pipe gets the Unicode form, except ASCII where ASCII is declared or the
+//! locale is not UTF-8; the icon-font form never reaches a pipe.
 //! Whatever the token set decides, no private-use codepoint, the home of an
 //! icon font's characters in the basic plane and in the supplementary one,
 //! is spelled outside the generated module.
@@ -264,4 +266,24 @@ fn the_shared_layers_selection_and_cursor_marks_are_spelled_only_where_allowed()
             "not found: {text}"
         );
     }
+}
+
+#[test]
+fn no_input_draws_its_cursor_as_an_underscore_after_its_text() {
+    let mut files = Vec::new();
+    sources(&root().join("src"), &mut files);
+    let mut found = Vec::new();
+    for file in &files {
+        let text = fs::read_to_string(file).unwrap();
+        for (number, line) in text.lines().enumerate() {
+            if !line.trim_start().starts_with("//") && line.contains("}_\"") {
+                found.push(format!("{}:{}", file.display(), number + 1));
+            }
+        }
+    }
+    assert!(
+        found.is_empty(),
+        "text followed by an underscore, where the cursor mark goes:\n{}",
+        found.join("\n")
+    );
 }

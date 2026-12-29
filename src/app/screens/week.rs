@@ -691,7 +691,7 @@ fn plan_row(
 ) -> Line<'static> {
     let state = item.retro_state();
     let color = if live {
-        palette.notice_success()
+        ItemState::Live.mark().colour(palette)
     } else {
         palette.ink(state.ink())
     };
@@ -748,7 +748,7 @@ fn live_pill(palette: &Palette) -> Span<'static> {
         " live ",
         Style::default()
             .fg(palette.text_inverse())
-            .bg(palette.notice_success()),
+            .bg(ItemState::Live.mark().colour(palette)),
     )
 }
 

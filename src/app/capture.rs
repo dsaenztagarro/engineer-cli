@@ -19,7 +19,7 @@ use crate::app::footer::Keys;
 use crate::app::screens::{open_queued, QueuePaths};
 use crate::messages;
 use crate::queue::WriteOutcome;
-use crate::ui::marks::{Severity, CHOICE_POINTER};
+use crate::ui::marks::{with_cursor, Severity, CHOICE_POINTER};
 use crate::ui::picker::{Picker, PickerItem};
 use crate::ui::theme::Palette;
 use cli_ui::Level;
@@ -608,7 +608,7 @@ impl QuickCapture {
             Paragraph::new(vec![
                 Line::from(vec![
                     Span::raw("anchor to  "),
-                    Span::styled(format!("{}_", self.book_query), palette.emphasis()),
+                    Span::styled(with_cursor(&self.book_query), palette.emphasis()),
                 ]),
                 Line::from(""),
             ]),
@@ -665,7 +665,7 @@ fn field_line(
 ) -> Line<'static> {
     let marker = if focused { CHOICE_POINTER } else { "  " };
     let value = if focused && cursor {
-        format!("{value}_")
+        with_cursor(&value)
     } else {
         value
     };
@@ -818,6 +818,7 @@ fn spawn_save(
 mod tests {
     use super::*;
     use crate::config::{Config, Environment};
+    use crate::ui::marks::CURSOR;
     use crate::ui::theme::tests::on_screen;
     use tokio::sync::mpsc;
 
@@ -860,6 +861,22 @@ mod tests {
             .iter()
             .map(|c| c.symbol())
             .collect()
+    }
+
+    #[tokio::test]
+    async fn the_page_field_and_the_book_query_end_in_the_cursor_mark() {
+        let (mut s, api, tx, _rx) = setup();
+        s.field = Field::Page;
+        type_content(&mut s, &api, &tx, "42").await;
+        let page = render_capture(&mut s);
+        assert!(page.contains(&format!("42{CURSOR}")), "{page}");
+        assert!(!page.contains("42_"), "{page}");
+
+        s.picking = true;
+        s.book_query = "sicp".into();
+        let picker = render_capture(&mut s);
+        assert!(picker.contains(&format!("sicp{CURSOR}")), "{picker}");
+        assert!(!picker.contains("sicp_"), "{picker}");
     }
 
     #[tokio::test]
