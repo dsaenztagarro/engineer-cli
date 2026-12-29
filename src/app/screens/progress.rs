@@ -3,7 +3,7 @@
 use crossterm::event::{KeyCode, KeyEvent, KeyModifiers};
 use jiff::ToSpan;
 use ratatui::layout::Rect;
-use ratatui::style::{Color, Style};
+use ratatui::style::Style;
 use ratatui::text::{Line, Span};
 use ratatui::widgets::{Clear, Paragraph};
 use ratatui::Frame;
@@ -17,7 +17,7 @@ use crate::app::action::Action;
 use crate::app::footer::Keys;
 use crate::messages;
 use crate::queue::WriteOutcome;
-use crate::ui::marks::{PaceVerdict, QueueState, CHOICE_POINTER};
+use crate::ui::marks::{QueueState, CHOICE_POINTER, CURSOR};
 use crate::ui::panel::{render_panel_state, PanelFailure, PanelState};
 use crate::ui::picker::{Picker, PickerItem};
 use crate::ui::theme::Palette;
@@ -474,7 +474,7 @@ impl Progress {
                 frame,
                 area,
                 "declare a target — hours",
-                Span::from(format!("{label}  →  {buf}█ h/wk")),
+                Span::from(format!("{label}  →  {buf}{CURSOR} h/wk")),
                 palette,
             ),
             None => {}
@@ -687,7 +687,7 @@ fn meter_line(
 ) -> Line<'static> {
     let name = reading.target.scope.name().to_lowercase();
     let label = super::pad_or_truncate(&name, label_w, palette);
-    let color = state_color(reading.state, palette);
+    let color = reading.state.mark().colour(palette);
 
     let marker = if selected { CHOICE_POINTER } else { "  " };
     let mut spans: Vec<Span<'static>> = vec![
@@ -711,7 +711,7 @@ fn meter_line(
     spans.push(Span::raw(format!("  {nums:<8}  ")));
 
     match reading.state {
-        PaceState::Met => spans.push(Span::styled("met", palette.muted())),
+        PaceState::Met => spans.push(Span::styled("met", Style::default().fg(color))),
         _ => spans.push(Span::styled(
             format!("{:+.1}h {}", reading.delta_hours(), reading.state.word()),
             Style::default().fg(color),
@@ -725,7 +725,10 @@ fn edit_line(reading: &ProgressReading, buf: &str, palette: &Palette) -> Line<'s
         Span::styled("  adjust ".to_string(), palette.muted()),
         Span::raw(reading.target.scope.name().to_lowercase()),
         Span::styled(" → ".to_string(), palette.muted()),
-        Span::styled(format!("{buf}█"), Style::default().fg(palette.accent())),
+        Span::styled(
+            format!("{buf}{CURSOR}"),
+            Style::default().fg(palette.accent()),
+        ),
         Span::styled(" h/wk".to_string(), palette.muted()),
     ])
 }
@@ -741,9 +744,9 @@ fn behind_footer(data: &ProgressData, palette: &Palette) -> Line<'static> {
         return Line::from(Span::styled(
             format!(
                 "all targets on pace {}",
-                PaceVerdict::OnPace.mark().text(palette)
+                PaceState::OnPace.mark().text(palette)
             ),
-            Style::default().fg(PaceVerdict::OnPace.mark().colour(palette)),
+            Style::default().fg(PaceState::OnPace.mark().colour(palette)),
         ));
     }
 
@@ -785,14 +788,6 @@ fn fold_line(data: &ProgressData, facet: Facet, palette: &Palette) -> Line<'stat
     };
     spans.push(body);
     Line::from(spans)
-}
-
-fn state_color(state: PaceState, palette: &Palette) -> Color {
-    match state {
-        PaceState::Behind => palette.notice_warning(),
-        PaceState::OnPace => palette.notice_success(),
-        PaceState::Met => palette.accent(),
-    }
 }
 
 fn fmt_hours(hours: f64) -> String {
@@ -970,6 +965,23 @@ mod tests {
         let met = spans_text(&meter_line(&data.targets[1], 18, false, palette));
         assert!(met.contains("2.0/2h"), "{met}");
         assert!(met.contains("met"), "{met}");
+    }
+
+    #[test]
+    fn a_met_target_draws_its_bar_and_its_word_in_the_success_ink() {
+        let palette = &crate::ui::theme::tests::coloured();
+        let line = meter_line(&sample().targets[1], 18, false, palette);
+        let success = Some(ratatui::style::Color::Indexed(
+            crate::ui::tokens::NOTICE_SUCCESS,
+        ));
+        for drawn in ["█", "met"] {
+            let span = line
+                .spans
+                .iter()
+                .find(|span| span.content.contains(drawn))
+                .unwrap();
+            assert_eq!(span.style.fg, success, "{drawn}");
+        }
     }
 
     #[test]

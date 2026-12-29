@@ -198,7 +198,7 @@ async fn capture(
             let mut line = format!(
                 "{} captured · \"{}\" · {}",
                 Severity::Success.mark().painted(palette),
-                truncate(&title, 48),
+                truncate(&title, 48, palette),
                 anchor_label(note).unwrap_or_else(|| "loose".into()),
             );
             if provisional {
@@ -345,7 +345,7 @@ fn note_row(n: &Note, palette: Palette) -> String {
     let age = age_label(n);
     format!(
         "{}  {}{}",
-        truncate(&n.title, 48),
+        truncate(&n.title, 48, palette),
         paint(&meta, Ink::Muted, palette),
         if age.is_empty() {
             String::new()
@@ -446,12 +446,12 @@ fn age_label(n: &Note) -> String {
     }
 }
 
-fn truncate(s: &str, max: usize) -> String {
+fn truncate(s: &str, max: usize, palette: Palette) -> String {
     if s.chars().count() <= max {
         return s.to_string();
     }
     let head: String = s.chars().take(max).collect();
-    format!("{head}…")
+    format!("{head}{}", palette.ellipsis())
 }
 
 fn read_refuse(e: ApiError) -> Result<Outcome, ApiError> {
@@ -965,9 +965,15 @@ mod tests {
     }
 
     #[test]
-    fn a_long_title_is_clipped_with_an_ellipsis() {
-        assert_eq!(truncate("abcdef", 3), "abc…");
-        assert_eq!(truncate("abc", 3), "abc");
+    fn a_cut_title_ends_in_the_ellipsis_of_the_chosen_form() {
+        use crate::ui::theme::tests::piped_declaring;
+        use crate::ui::tokens::GLYPH_PUNCT_ELLIPSIS;
+        assert_eq!(truncate("abcdef", 3, piped()), "abc\u{2026}");
+        assert_eq!(
+            truncate("abcdef", 3, piped_declaring(Some(cli_ui::GlyphForm::Ascii))),
+            format!("abc{}", GLYPH_PUNCT_ELLIPSIS.ascii)
+        );
+        assert_eq!(truncate("abc", 3, piped()), "abc");
     }
 
     #[test]

@@ -5,7 +5,7 @@ use jiff::{ToSpan, Zoned};
 
 use crossterm::event::{KeyCode, KeyEvent};
 use ratatui::layout::Rect;
-use ratatui::style::{Color, Style};
+use ratatui::style::Style;
 use ratatui::text::{Line, Span};
 use ratatui::widgets::Paragraph;
 use ratatui::Frame;
@@ -18,7 +18,7 @@ use crate::app::action::Action;
 use crate::app::footer::Keys;
 use crate::messages;
 use crate::queue::WriteOutcome;
-use crate::ui::marks::{ItemState, QueueState, CHOICE_POINTER};
+use crate::ui::marks::{ItemState, QueueState, CHOICE_POINTER, CURSOR};
 use crate::ui::panel::{render_panel_state, PanelFailure, PanelState};
 use crate::ui::theme::Palette;
 use crate::ui::widgets;
@@ -628,7 +628,7 @@ fn input_line(input: &Input, data: &WeekData, palette: &Palette) -> Line<'static
         ),
         Span::styled(format!(" {label}  "), palette.muted()),
         Span::raw(input.buf().to_string()),
-        Span::styled("█", Style::default().fg(palette.accent())),
+        Span::styled(CURSOR, Style::default().fg(palette.accent())),
     ])
 }
 
@@ -693,7 +693,7 @@ fn plan_row(
     let color = if live {
         palette.notice_success()
     } else {
-        state_color(state, palette)
+        palette.ink(state.ink())
     };
     let logged = item.logged_minutes.unwrap_or(0);
     let planned = item.size_minutes.unwrap_or(0);
@@ -753,22 +753,18 @@ fn live_pill(palette: &Palette) -> Span<'static> {
 }
 
 fn plan_pill(state: PlanState, palette: &Palette) -> Span<'static> {
-    let (label, bg) = match state {
-        PlanState::Done => (" done ", palette.notice_success()),
-        PlanState::Live => (" live ", palette.accent()),
-        PlanState::Hold => (" hold ", palette.notice_warning()),
-        PlanState::Untouched => (" untouched ", palette.text_secondary()),
+    let label = match state {
+        PlanState::Done => " done ",
+        PlanState::Live => " live ",
+        PlanState::Hold => " hold ",
+        PlanState::Untouched => " untouched ",
     };
-    Span::styled(label, Style::default().fg(palette.text_inverse()).bg(bg))
-}
-
-fn state_color(state: PlanState, palette: &Palette) -> Color {
-    match state {
-        PlanState::Done => palette.notice_success(),
-        PlanState::Live => palette.accent(),
-        PlanState::Hold => palette.notice_warning(),
-        PlanState::Untouched => palette.text_secondary(),
-    }
+    Span::styled(
+        label,
+        Style::default()
+            .fg(palette.text_inverse())
+            .bg(palette.ink(state.ink())),
+    )
 }
 
 fn summary_line(data: &WeekData, palette: &Palette) -> Line<'static> {

@@ -7,7 +7,8 @@ use ratatui::text::Span;
 
 use super::theme::{paint, Glyph, Ink, Palette};
 use super::tokens as t;
-use crate::api::Timer;
+use crate::api::{PaceState, PlanState, Timer};
+use crate::queue::IntentState;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct Mark {
@@ -114,6 +115,8 @@ pub enum QueueState {
     Backlog,
     Diverged,
     Synced,
+    /// A write set aside for review, replayed no more.
+    Parked,
 }
 
 impl QueueState {
@@ -128,21 +131,43 @@ impl QueueState {
             QueueState::Backlog => Mark::new(t::GLYPH_WORK_BACKLOG, Ink::Accent),
             QueueState::Diverged => WorkState::Dropped.mark(),
             QueueState::Synced => Severity::Success.mark(),
+            QueueState::Parked => Mark::new(t::GLYPH_WAITING_CALM, Ink::Muted),
         }
     }
 }
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum PaceVerdict {
-    OnPace,
-    Behind,
+impl IntentState {
+    /// The queue state a write in this state is, as the queue screen and
+    /// `engineer queue` both ink it.
+    pub const fn mark(&self) -> Mark {
+        match self {
+            IntentState::Pending => QueueState::Queued.mark(),
+            IntentState::Diverged { .. } => QueueState::Diverged.mark(),
+            IntentState::Parked { .. } => QueueState::Parked.mark(),
+        }
+    }
 }
 
-impl PaceVerdict {
+impl PaceState {
+    /// A target's pace, as the progress screen and `engineer progress` both
+    /// mark and ink it.
     pub const fn mark(self) -> Mark {
         match self {
-            PaceVerdict::OnPace => Severity::Success.mark(),
-            PaceVerdict::Behind => Severity::Warn.mark(),
+            PaceState::Met | PaceState::OnPace => Severity::Success.mark(),
+            PaceState::Behind => Severity::Warn.mark(),
+        }
+    }
+}
+
+impl PlanState {
+    /// A plan item's state, as its pill and its bar on the Week screen take
+    /// it; it is drawn as a word, so it has no glyph.
+    pub const fn ink(self) -> Ink {
+        match self {
+            PlanState::Done => Ink::Success,
+            PlanState::Live => Ink::Accent,
+            PlanState::Hold => Ink::Warn,
+            PlanState::Untouched => Ink::Muted,
         }
     }
 }
@@ -258,9 +283,14 @@ pub const PIP_OPEN: Mark = Mark::new(t::GLYPH_STATUS_OFF, Ink::Muted);
 pub const CHOSEN: Mark = Mark::new(t::GLYPH_STATUS_RUN, Ink::Accent);
 pub const UNCHOSEN: Mark = Mark::new(t::GLYPH_STATUS_OFF, Ink::Muted);
 
-/// The pointer in front of the chosen row of a list. The token set has no
-/// decision for it yet, so the one place it is spelled is here.
+/// The pointer in front of the chosen row of a list, the shared layer's
+/// selection mark. The shared layer gives it one form, so the token set has
+/// no decision for it and the one place it is spelled is here.
 pub const CHOICE_POINTER: &str = "▌ ";
+
+/// Where typed text goes next, the shared layer's cursor mark, in one form
+/// for the same reason as the pointer.
+pub const CURSOR: &str = "▊";
 
 #[cfg(test)]
 mod tests {
@@ -306,15 +336,251 @@ mod tests {
     }
 
     #[test]
-    fn each_status_family_pairs_one_glyph_decision_with_one_ink() {
-        assert_eq!(QueueState::Diverged.mark().ink, Ink::Danger);
-        assert_eq!(QueueState::Synced.mark().ink, Ink::Success);
-        assert_eq!(QueueState::Queued.mark().glyph, t::GLYPH_WORK_QUEUED);
-        assert_eq!(PaceVerdict::OnPace.mark().glyph, t::GLYPH_LEVEL_SUCCESS);
-        assert_eq!(PaceVerdict::Behind.mark().ink, Ink::Warn);
-        assert_eq!(Severity::Error.mark().glyph, t::GLYPH_LEVEL_ERROR);
-        assert_eq!(WorkState::Ended.mark().glyph, t::GLYPH_WORK_ENDED);
-        assert_eq!(Act::Ended.mark(), WorkState::Ended.mark());
+    fn every_status_takes_the_glyph_decision_and_the_ink_its_family_states() {
+        use t::TEXT_SECONDARY as MUTED;
+        use t::{ACCENT, ERROR, NOTICE_SUCCESS as SUCCESS, NOTICE_WARNING as WARN};
+        let diverged = IntentState::Diverged {
+            status: 409,
+            title: String::new(),
+            detail: String::new(),
+            type_uri: None,
+            errors: vec![],
+            code: None,
+            conflict: Default::default(),
+        };
+        let parked = IntentState::Parked {
+            reason: String::new(),
+        };
+        let rules = [
+            (
+                "timer running",
+                TimerState::Running.mark(),
+                t::GLYPH_STATUS_RUN,
+                SUCCESS,
+            ),
+            (
+                "timer paused",
+                TimerState::Paused.mark(),
+                t::GLYPH_STATUS_PAUSE,
+                WARN,
+            ),
+            (
+                "timer idle",
+                TimerState::Idle.mark(),
+                t::GLYPH_STATUS_IDLE_RUN,
+                WARN,
+            ),
+            (
+                "timer over",
+                TimerState::Over.mark(),
+                t::GLYPH_STATUS_RUN,
+                WARN,
+            ),
+            (
+                "timer work",
+                TimerState::Work.mark(),
+                t::GLYPH_STATUS_FOCUS,
+                ACCENT,
+            ),
+            (
+                "timer break",
+                TimerState::Break.mark(),
+                t::GLYPH_STATUS_OFF,
+                MUTED,
+            ),
+            (
+                "timer none",
+                TimerState::None.mark(),
+                t::GLYPH_STATUS_OFF,
+                MUTED,
+            ),
+            (
+                "queue queued",
+                QueueState::Queued.mark(),
+                t::GLYPH_WORK_QUEUED,
+                WARN,
+            ),
+            (
+                "queue backlog",
+                QueueState::Backlog.mark(),
+                t::GLYPH_WORK_BACKLOG,
+                ACCENT,
+            ),
+            (
+                "queue diverged",
+                QueueState::Diverged.mark(),
+                t::GLYPH_WORK_DROPPED,
+                ERROR,
+            ),
+            (
+                "queue synced",
+                QueueState::Synced.mark(),
+                t::GLYPH_LEVEL_SUCCESS,
+                SUCCESS,
+            ),
+            (
+                "queue parked",
+                QueueState::Parked.mark(),
+                t::GLYPH_WAITING_CALM,
+                MUTED,
+            ),
+            (
+                "intent pending",
+                IntentState::Pending.mark(),
+                t::GLYPH_WORK_QUEUED,
+                WARN,
+            ),
+            (
+                "intent diverged",
+                diverged.mark(),
+                t::GLYPH_WORK_DROPPED,
+                ERROR,
+            ),
+            ("intent parked", parked.mark(), t::GLYPH_WAITING_CALM, MUTED),
+            (
+                "pace met",
+                PaceState::Met.mark(),
+                t::GLYPH_LEVEL_SUCCESS,
+                SUCCESS,
+            ),
+            (
+                "pace on pace",
+                PaceState::OnPace.mark(),
+                t::GLYPH_LEVEL_SUCCESS,
+                SUCCESS,
+            ),
+            (
+                "pace behind",
+                PaceState::Behind.mark(),
+                t::GLYPH_LEVEL_WARN,
+                WARN,
+            ),
+            (
+                "level success",
+                Severity::Success.mark(),
+                t::GLYPH_LEVEL_SUCCESS,
+                SUCCESS,
+            ),
+            (
+                "level warn",
+                Severity::Warn.mark(),
+                t::GLYPH_LEVEL_WARN,
+                WARN,
+            ),
+            (
+                "level error",
+                Severity::Error.mark(),
+                t::GLYPH_LEVEL_ERROR,
+                ERROR,
+            ),
+            (
+                "work ended",
+                WorkState::Ended.mark(),
+                t::GLYPH_WORK_ENDED,
+                MUTED,
+            ),
+            (
+                "work bound",
+                WorkState::Bound.mark(),
+                t::GLYPH_WORK_BOUND,
+                ACCENT,
+            ),
+            (
+                "work dropped",
+                WorkState::Dropped.mark(),
+                t::GLYPH_WORK_DROPPED,
+                ERROR,
+            ),
+            (
+                "work start bare",
+                WorkState::StartBare.mark(),
+                t::GLYPH_WORK_START_BARE,
+                ACCENT,
+            ),
+            ("work new", WorkState::New.mark(), t::GLYPH_WORK_NEW, ACCENT),
+            (
+                "work keep",
+                WorkState::Keep.mark(),
+                t::GLYPH_WORK_KEEP,
+                ACCENT,
+            ),
+            (
+                "waiting calm",
+                WorkState::WaitingCalm.mark(),
+                t::GLYPH_WAITING_CALM,
+                MUTED,
+            ),
+            (
+                "waiting urgent",
+                WorkState::WaitingUrgent.mark(),
+                t::GLYPH_WAITING_URGENT,
+                WARN,
+            ),
+            ("act done", Act::Done.mark(), t::GLYPH_STATUS_RUN, SUCCESS),
+            (
+                "act changed",
+                Act::Changed.mark(),
+                t::GLYPH_STATUS_RUN,
+                ACCENT,
+            ),
+            ("act ended", Act::Ended.mark(), t::GLYPH_WORK_ENDED, MUTED),
+            (
+                "item done",
+                ItemState::Done.mark(),
+                t::GLYPH_LEVEL_SUCCESS,
+                SUCCESS,
+            ),
+            (
+                "item live",
+                ItemState::Live.mark(),
+                t::GLYPH_STATUS_RUN,
+                SUCCESS,
+            ),
+            (
+                "item todo",
+                ItemState::Todo.mark(),
+                t::GLYPH_STATUS_OFF,
+                MUTED,
+            ),
+            (
+                "source connected",
+                SourceState::Connected.mark(),
+                t::GLYPH_STATUS_RUN,
+                SUCCESS,
+            ),
+            (
+                "source needs auth",
+                SourceState::NeedsAuth.mark(),
+                t::GLYPH_LEVEL_WARN,
+                WARN,
+            ),
+            (
+                "source disconnected",
+                SourceState::Disconnected.mark(),
+                t::GLYPH_STATUS_OFF,
+                MUTED,
+            ),
+            ("pip done", PIP_DONE, t::GLYPH_STATUS_RUN, SUCCESS),
+            ("pip now", PIP_NOW, t::GLYPH_STATUS_RUN, ACCENT),
+            ("pip open", PIP_OPEN, t::GLYPH_STATUS_OFF, MUTED),
+            ("chosen", CHOSEN, t::GLYPH_STATUS_RUN, ACCENT),
+            ("unchosen", UNCHOSEN, t::GLYPH_STATUS_OFF, MUTED),
+        ];
+        for (status, mark, glyph, ink) in rules {
+            assert_eq!(
+                (mark.glyph.name, mark.ink.index()),
+                (glyph.name, ink),
+                "{status}"
+            );
+        }
+        for (state, ink) in [
+            (PlanState::Done, SUCCESS),
+            (PlanState::Live, ACCENT),
+            (PlanState::Hold, WARN),
+            (PlanState::Untouched, MUTED),
+        ] {
+            assert_eq!(state.ink().index(), ink, "plan {state:?}");
+        }
     }
 
     #[test]

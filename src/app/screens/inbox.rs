@@ -14,7 +14,7 @@ use crate::app::action::Action;
 use crate::app::footer::Keys;
 use crate::inbox_cli::{ACCEPTED, ACKNOWLEDGED, ALREADY_MOVED_ON, REJECTED};
 use crate::messages;
-use crate::ui::marks::{Severity, CHOICE_POINTER};
+use crate::ui::marks::{Severity, CHOICE_POINTER, CURSOR};
 use crate::ui::panel::{render_panel_state, PanelFailure, PanelState};
 use crate::ui::theme::Palette;
 use cli_ui::Level;
@@ -506,7 +506,7 @@ fn render_reject(frame: &mut Frame, area: Rect, r: &Rejecting, palette: &Palette
     )));
     lines.push(Line::from(vec![
         Span::raw(r.reason.clone()),
-        Span::styled("█", palette.muted()),
+        Span::styled(CURSOR, palette.muted()),
     ]));
     frame.render_widget(
         Paragraph::new(lines)

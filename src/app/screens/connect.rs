@@ -12,7 +12,7 @@ use crate::api::{ApiClient, ApiError, CaptureSource};
 use crate::app::action::Action;
 use crate::app::footer::Keys;
 use crate::messages;
-use crate::ui::marks::CHOICE_POINTER;
+use crate::ui::marks::{CHOICE_POINTER, CURSOR};
 use crate::ui::panel::{render_panel_state, PanelFailure, PanelState};
 use crate::ui::theme::Palette;
 use cli_ui::Level;
@@ -464,7 +464,7 @@ fn render_connect(
         )));
         lines.push(Line::from(vec![
             Span::raw(url.to_string()),
-            Span::styled("█", palette.muted()),
+            Span::styled(CURSOR, palette.muted()),
         ]));
         lines.push(Line::from(""));
         lines.push(Line::from(Span::styled(

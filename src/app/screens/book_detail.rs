@@ -10,7 +10,7 @@ use crate::app::action::Action;
 use crate::app::footer::Keys;
 use crate::messages;
 use crate::queue::WriteOutcome;
-use crate::ui::marks::{Severity, CHOICE_POINTER};
+use crate::ui::marks::{Severity, CHOICE_POINTER, CURSOR};
 use crate::ui::panel::{render_panel_state, PanelFailure, PanelState};
 use crate::ui::theme::Palette;
 use crate::ui::widgets;
@@ -269,7 +269,7 @@ impl BookDetail {
             header_lines.push(Line::from(vec![
                 Span::styled("set page → ", palette.emphasis()),
                 Span::raw(buf.clone()),
-                Span::styled("█", palette.muted()),
+                Span::styled(CURSOR, palette.muted()),
             ]));
         }
         frame.render_widget(

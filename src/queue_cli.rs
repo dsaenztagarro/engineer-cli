@@ -131,7 +131,7 @@ async fn dispatch(
     editor: &str,
 ) -> Result<Outcome, ApiError> {
     Ok(match cmd {
-        None => read(store, json, palette),
+        None => read(store, json, palette, jiff::Timestamp::now().as_second()),
         Some(QueueCmd::Sync) => sync(api, store, json, palette).await,
         Some(QueueCmd::Resolve {
             id,
@@ -155,12 +155,11 @@ async fn dispatch(
     })
 }
 
-fn read(store: &QueueStore, json: bool, palette: Palette) -> Outcome {
+fn read(store: &QueueStore, json: bool, palette: Palette, now: i64) -> Outcome {
     let intents = match store.intents() {
         Ok(intents) => intents,
         Err(e) => return Outcome::fail(e.to_string()),
     };
-    let now = jiff::Timestamp::now().as_second();
     let code = exit_for(&intents);
 
     if json {
@@ -182,11 +181,7 @@ fn read(store: &QueueStore, json: bool, palette: Palette) -> Outcome {
     )];
     for i in &intents {
         let r = view::row(i, now);
-        let state = match &i.state {
-            IntentState::Pending => paint(r.state, Ink::Accent, palette),
-            IntentState::Diverged { .. } => paint(r.state, Ink::Danger, palette),
-            IntentState::Parked { .. } => paint(r.state, Ink::Muted, palette),
-        };
+        let state = paint(r.state, i.state.mark().ink, palette);
         out.push(format!(
             "{:<5} {:<8} {:<12} {:<6} {state}",
             r.id, r.intent, r.target, r.age,
@@ -633,16 +628,17 @@ mod tests {
     }
 
     #[test]
-    fn a_diverged_intent_reads_in_the_danger_token_and_a_pending_one_does_not() {
+    fn a_diverged_intent_reads_in_the_danger_token_and_a_pending_one_in_the_queued_marks_amber() {
         let dir = scratch();
         let store = seeded(&dir, 2);
         diverge_first(&store);
 
-        let danger = format!("\x1b[38;5;{}m", crate::ui::tokens::ERROR);
-        let out = read(&store, false, coloured()).out;
+        let danger = format!("\x1b[38;5;{}mdiverged", crate::ui::tokens::ERROR);
+        let amber = format!("\x1b[38;5;{}mpending", crate::ui::tokens::NOTICE_WARNING);
+        let out = read(&store, false, coloured(), 0).out;
         let (diverged, pending) = (&out[1], &out[2]);
         assert!(diverged.contains(&danger), "{diverged:?}");
-        assert!(!pending.contains(&danger), "{pending:?}");
+        assert!(pending.contains(&amber), "{pending:?}");
     }
 
     fn resolve_keep(id: u64, keep: &str) -> QueueCmd {
@@ -1570,18 +1566,27 @@ mod tests {
             )
             .mount(&server)
             .await;
+        let read_dir = scratch();
+        let read_store = seeded(&read_dir, 2);
+        let now = jiff::Timestamp::now().as_second();
         let mut printed = Vec::new();
         for declared in [None, Some(cli_ui::GlyphForm::Nerd)] {
             let palette = piped_declaring(declared);
-            let dir = scratch();
-            let store = seeded(&dir, 2);
-            let mut lines = Vec::new();
-            for cmd in [None, Some(QueueCmd::Sync)] {
-                let out = dispatch(&client(&server), &store, None, cmd, false, palette, "false")
-                    .await
-                    .unwrap();
-                lines.extend(out.out);
-            }
+            let mut lines = read(&read_store, false, palette, now).out;
+            let sync_dir = scratch();
+            let sync_store = seeded(&sync_dir, 2);
+            let out = dispatch(
+                &client(&server),
+                &sync_store,
+                None,
+                Some(QueueCmd::Sync),
+                false,
+                palette,
+                "false",
+            )
+            .await
+            .unwrap();
+            lines.extend(out.out);
             assert_no_private_use(&lines);
             printed.push(lines);
         }

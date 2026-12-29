@@ -138,21 +138,24 @@ The rule itself is [cli-ui](https://github.com/dsaenztagarro/cli-ui)'s, shared b
 - A word that is none of the three is refused at load, naming the three, as every configuration error is.
 - A locale that is not UTF-8 draws ASCII whatever is declared; the locale is the first of `LC_ALL`, `LC_CTYPE` and `LANG` that is set and not empty, and none set overrules nothing.
 
-The client adds one test of its own, because the rule knows nothing of the output: output that is not a terminal never takes the icon-font form, and draws the Unicode form where the rule chose it, which is what the headless verbs have always printed.
+The client adds one test of its own, because the rule knows nothing of the output: output that is not a terminal never takes the icon-font form, and draws the Unicode form where the rule chose it.
+Piped output is the Unicode form it always was, except where ASCII is declared or the locale is not UTF-8, where it is ASCII; the icon-font form never reaches a pipe.
 Its reader may be a file, a log or another machine, none of which has said it has an icon font.
 
 ### A glyph is a mark that carries a meaning, and no source spells one
 
 Status, level, work-state, key and pointer marks are glyphs: each is read from the generated module in the form the palette chose, and no other source file spells one.
-A status family, such as a timer's states, the queue's, the pace or a notification's level, is mapped once, from the status to the glyph decision and the ink it takes, in `src/ui/marks.rs`; the screen and the headless verb both read that one table, so the two cannot drift.
+A status family, such as a timer's states, the queue's, the pace, a plan item's or a notification's level, is mapped once, from the status to the glyph decision and the ink it takes, in `src/ui/marks.rs`; the screen and the headless verb both read that one table, so the two cannot drift.
 A key in copy is named by its word, as the footer names it, so it needs no mark.
 
 Structure is not a glyph and stays typed: borders, the blocks of a meter, a sparkline and a bar, a bar's track and tick, and the header's breadcrumb.
-Copy keeps its dashes and ellipses as written, because the same sentence is printed to a pipe, whose form never changes, and routing every dash through the module would turn each sentence into a format call; a widget that cuts a text short and draws the ellipsis as a mark reads it from the palette.
+Copy keeps its dashes and ellipses as written, because the same sentence is printed to a pipe, where a script reads it as it always has, and routing every dash through the module would turn each sentence into a format call; a widget that cuts a text short and draws the ellipsis as a mark reads it from the palette.
 
 `tests/glyph_source.rs` holds the rule.
-It reads the glyph decisions from the vendored set and fails on any source file but the generated module that spells the icon-font or Unicode form of one, as itself or as an escape, other than the two punctuation decisions; it fails on any private-use codepoint, in the basic plane or the supplementary one, whatever the set decides; comment lines are not scanned.
-A mark the token set lacks is a brief to the design repository, never a local literal, and the guard names each spelling it allows: the pointer before a list's chosen row, spelled once in the marks module until the set has a decision for it, and the half block that ends a bar, which is structure.
+It reads the glyph decisions from the vendored set and fails on any source file but the generated module that spells the icon-font or Unicode form of one, as itself or as an escape in any case and with any leading zeros, other than the two punctuation decisions; it fails on any private-use codepoint, in the basic plane or the supplementary one, whatever the set decides; comment lines are not scanned.
+A mark the token set lacks is a brief to the design repository, never a local literal.
+The shared layer's selection and cursor marks have one form each, so the set carries no decision for them: the guard holds them as it holds a decision, and each is spelled once, in the marks module, where the pointer before a list's chosen row and every input's cursor read it.
+The guard names each spelling it allows: those two declarations, and the partial blocks that end a bar, which are structure.
 
 ### Every screen sits in cli-ui's frame: a ribbon footer, two pending prefixes, and a row of views
 

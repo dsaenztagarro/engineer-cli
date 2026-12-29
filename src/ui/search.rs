@@ -3,6 +3,7 @@
 use ratatui::style::Style;
 use ratatui::text::{Line, Span};
 
+use crate::ui::marks::CURSOR;
 use crate::ui::theme::Palette;
 use cli_ui::{Styles, Theme};
 
@@ -44,7 +45,7 @@ pub fn title_with_query(base: &str, sb: &SearchBox) -> String {
     if sb.query.is_empty() && !sb.active {
         return base.to_string();
     }
-    let caret = if sb.active { "▊" } else { "" };
+    let caret = if sb.active { CURSOR } else { "" };
     format!("{base} · /{}{}", sb.query, caret)
 }
 
@@ -127,7 +128,10 @@ mod tests {
         sb.open();
         sb.input('r');
         sb.input('s');
-        assert_eq!(title_with_query("Books · all", &sb), "Books · all · /rs▊");
+        assert_eq!(
+            title_with_query("Books · all", &sb),
+            format!("Books · all · /rs{CURSOR}")
+        );
         sb.apply();
         assert_eq!(title_with_query("Books · all", &sb), "Books · all · /rs");
         sb.cancel();

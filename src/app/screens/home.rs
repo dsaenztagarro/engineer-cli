@@ -9,7 +9,7 @@ use ratatui::widgets::{Cell, List, ListItem, Paragraph, Row, Table};
 use ratatui::Frame;
 use tokio::sync::mpsc::UnboundedSender;
 
-use crate::api::{ApiClient, ApiError, BookStatus, Today};
+use crate::api::{ApiClient, ApiError, BookStatus, PaceState, Today};
 use crate::app::action::Action;
 use crate::app::screens::timer::live_elapsed;
 use crate::messages;
@@ -177,17 +177,16 @@ impl Home {
 /// No meter here: the `/today` fold carries only `delta_minutes`, not the
 /// fill/expected/target a meter needs — that lives on Progress.
 fn pace_line(today: &Today, palette: &Palette) -> Line<'static> {
+    let on_pace = PaceState::OnPace.mark();
     match today.pace.as_ref() {
         None => Line::from(vec![
             Span::styled(
-                format!("{} ", ItemState::Done.mark().text(palette)),
-                Style::default().fg(palette.notice_success()),
+                format!("{} ", on_pace.text(palette)),
+                palette.style_of(on_pace.ink),
             ),
             Span::styled(
                 "This week · on pace",
-                Style::default()
-                    .fg(palette.notice_success())
-                    .add_modifier(Modifier::BOLD),
+                palette.style_of(on_pace.ink).add_modifier(Modifier::BOLD),
             ),
             Span::styled("   nothing behind — the quiet state", palette.muted()),
         ]),
@@ -199,7 +198,7 @@ fn pace_line(today: &Today, palette: &Palette) -> Line<'static> {
                     format!(" behind {hours:.1}h "),
                     Style::default()
                         .fg(palette.text_inverse())
-                        .bg(palette.notice_warning()),
+                        .bg(PaceState::Behind.mark().colour(palette)),
                 ),
                 Span::styled(
                     format!("   worst of {} targets trailing", pace.behind_count),

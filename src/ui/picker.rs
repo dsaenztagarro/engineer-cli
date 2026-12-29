@@ -6,7 +6,7 @@ use ratatui::widgets::{Clear, List, ListItem, ListState, Paragraph};
 use ratatui::Frame;
 
 use crate::ui::fuzzy;
-use crate::ui::marks::CHOICE_POINTER;
+use crate::ui::marks::{CHOICE_POINTER, CURSOR};
 use crate::ui::theme::Palette;
 use cli_ui::Styles;
 use cli_ui::{bordered, Focus};
@@ -104,7 +104,7 @@ impl<T> Picker<T> {
         let query_line = Line::from(vec![
             Span::styled("> ", palette.emphasis()),
             Span::raw(self.query.clone()),
-            Span::styled("█", palette.muted()),
+            Span::styled(CURSOR, palette.muted()),
         ]);
         frame.render_widget(Paragraph::new(query_line), chunks[0]);
 

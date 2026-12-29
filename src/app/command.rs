@@ -5,6 +5,7 @@ use ratatui::text::{Line, Span};
 
 use crate::app::screens::timer::TimerVerb;
 use crate::app::screens::ScreenKind;
+use crate::ui::marks::CURSOR;
 use crate::ui::theme::Palette;
 use cli_ui::{Styles, Theme};
 
@@ -450,7 +451,7 @@ pub fn render_line(input: &str, palette: &Palette) -> Line<'static> {
     let mut spans = vec![
         Span::styled(":", palette.emphasis()),
         Span::raw(input.to_string()),
-        Span::styled("█", palette.muted()),
+        Span::styled(CURSOR, palette.muted()),
     ];
     let h = hint(input);
     if !h.text.is_empty() {

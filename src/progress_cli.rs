@@ -7,7 +7,6 @@ use color_eyre::eyre::Result;
 use crate::api::{ApiClient, PaceState, Progress, ProgressReading};
 use crate::auth::TokenProvider;
 use crate::config::Config;
-use crate::ui::marks::PaceVerdict;
 use crate::ui::theme::{paint, Ink, Palette};
 
 #[derive(Args)]
@@ -92,26 +91,18 @@ fn human_lines(progress: &Progress, palette: Palette) -> Vec<String> {
 fn target_line(r: &ProgressReading, palette: Palette) -> String {
     let name = r.target.scope.name().to_lowercase();
     let nums = format!("{:.1}/{}h", r.actual_hours(), fmt_hours(r.hours_per_week));
-    let state = match r.state {
-        PaceState::Met => paint("met", Ink::Muted, palette),
-        PaceState::OnPace => paint(
-            &format!("{:+.1}h {}", r.delta_hours(), r.state.word()),
-            Ink::Success,
-            palette,
-        ),
-        PaceState::Behind => paint(
-            &format!("{:+.1}h {}", r.delta_hours(), r.state.word()),
-            Ink::Warn,
-            palette,
-        ),
+    let words = match r.state {
+        PaceState::Met => "met".to_string(),
+        _ => format!("{:+.1}h {}", r.delta_hours(), r.state.word()),
     };
+    let state = paint(&words, r.state.mark().ink, palette);
     format!("{name}  {nums}  {state}")
 }
 
 fn summary_line(progress: &Progress, palette: Palette) -> String {
     let behind = behind(progress);
     if behind.is_empty() {
-        let on_pace = PaceVerdict::OnPace.mark();
+        let on_pace = PaceState::OnPace.mark();
         return paint(
             &format!("all targets on pace {}", on_pace.text(&palette)),
             on_pace.ink,
@@ -123,7 +114,7 @@ fn summary_line(progress: &Progress, palette: Palette) -> String {
     let worst = behind[0].target.scope.name().to_lowercase();
     paint(
         &format!("behind {total:.1}h total · largest gap \"{worst}\""),
-        Ink::Warn,
+        PaceState::Behind.mark().ink,
         palette,
     )
 }
@@ -134,12 +125,12 @@ fn short_line(progress: &Progress, palette: Palette) -> String {
     }
     let behind = behind(progress);
     if behind.is_empty() {
-        return format!("{} pace", PaceVerdict::OnPace.mark().painted(palette));
+        return format!("{} pace", PaceState::OnPace.mark().painted(palette));
     }
     let total: f64 = behind.iter().map(|r| r.delta_hours().abs()).sum();
     format!(
         "{} pace behind {total:.1}h",
-        PaceVerdict::Behind.mark().painted(palette)
+        PaceState::Behind.mark().painted(palette)
     )
 }
 
@@ -216,7 +207,7 @@ fn fmt_hours(hours: f64) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::ui::theme::tests::{drawn, piped};
+    use crate::ui::theme::tests::{coloured, drawn, piped};
     use url::Url;
     use wiremock::matchers::{method, path};
     use wiremock::{Mock, MockServer, ResponseTemplate};
@@ -292,12 +283,26 @@ mod tests {
         assert_eq!(exit_code(&p), 0);
         assert_eq!(
             short_line(&p, piped()),
-            format!("{} pace", drawn(PaceVerdict::OnPace.mark()))
+            format!("{} pace", drawn(PaceState::OnPace.mark()))
         );
         assert!(human_lines(&p, piped()).iter().any(|l| l.contains(&format!(
             "all targets on pace {}",
-            drawn(PaceVerdict::OnPace.mark())
+            drawn(PaceState::OnPace.mark())
         ))));
+    }
+
+    #[tokio::test]
+    async fn a_met_target_reads_in_the_success_ink_on_a_terminal() {
+        let server = serve(body(&[("Coding", "met", 4.0, 240, 60)])).await;
+        let p = fetch(&server).await;
+        let line = target_line(&p.targets[0], coloured());
+        assert!(
+            line.ends_with(&format!(
+                "\x1b[38;5;{}mmet\x1b[0m",
+                crate::ui::tokens::NOTICE_SUCCESS
+            )),
+            "{line:?}"
+        );
     }
 
     #[tokio::test]
@@ -356,7 +361,7 @@ mod tests {
             vec![
                 "2026-W29  ·  now 28%".to_string(),
                 "coding  4.0/4h  met".to_string(),
-                format!("all targets on pace {}", drawn(PaceVerdict::OnPace.mark())),
+                format!("all targets on pace {}", drawn(PaceState::OnPace.mark())),
             ]
         );
         assert!(lines.iter().all(|l| !l.contains("where it went")));
@@ -385,6 +390,6 @@ mod tests {
         );
         assert!(printed[0]
             .iter()
-            .any(|l| l.contains(drawn(PaceVerdict::Behind.mark()))));
+            .any(|l| l.contains(drawn(PaceState::Behind.mark()))));
     }
 }

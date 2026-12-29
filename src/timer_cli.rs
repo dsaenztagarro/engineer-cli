@@ -2043,18 +2043,24 @@ mod tests {
     }
 
     #[test]
-    fn a_headless_verb_piped_prints_the_unicode_marks_it_printed_before() {
-        use crate::ui::theme::tests::piped_declaring;
+    fn a_headless_verb_piped_prints_unicode_unless_ascii_is_declared_or_the_locale_is_not_utf8() {
         use crate::ui::tokens::GLYPH_STATUS_RUN;
+        use cli_ui::GlyphForm::{Ascii, Nerd, Unicode};
         let running = timer(serde_json::json!({"running": true, "elapsed_seconds": 3134}));
-        for declared in [
-            None,
-            Some(cli_ui::GlyphForm::Nerd),
-            Some(cli_ui::GlyphForm::Unicode),
+        let utf8 = Some("en_GB.UTF-8");
+        for (declared, lang, mark) in [
+            (None, utf8, GLYPH_STATUS_RUN.unicode),
+            (Some(Nerd), utf8, GLYPH_STATUS_RUN.unicode),
+            (Some(Unicode), utf8, GLYPH_STATUS_RUN.unicode),
+            (Some(Ascii), utf8, GLYPH_STATUS_RUN.ascii),
+            (None, Some("C"), GLYPH_STATUS_RUN.ascii),
+            (Some(Nerd), Some("C"), GLYPH_STATUS_RUN.ascii),
         ] {
+            let piped = Palette::decide(false, None, declared, [None, None, lang]);
             assert_eq!(
-                short_status(&running, piped_declaring(declared)),
-                format!("{} 52:14", GLYPH_STATUS_RUN.unicode)
+                short_status(&running, piped),
+                format!("{mark} 52:14"),
+                "{declared:?} under {lang:?}"
             );
         }
     }
