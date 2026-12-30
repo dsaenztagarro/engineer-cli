@@ -31,6 +31,33 @@ pub fn fail_reason(host: &str, e: &ApiError) -> String {
     }
 }
 
+/// The coding-agent source, which logs by itself once connected and has no drafts.
+const AGENT_SOURCE: &str = "agent";
+
+/// What connecting a source starts.
+pub fn source_connected(key: &str, name: &str) -> String {
+    if key == AGENT_SOURCE {
+        format!("connected · {name} — `engineer capture install` starts the sweep that logs its sessions")
+    } else {
+        format!("connected · {name} — drafts flow into your inbox")
+    }
+}
+
+/// What disconnecting a source keeps.
+pub fn source_disconnected(key: &str, name: &str) -> String {
+    if key == AGENT_SOURCE {
+        format!("disconnected · {name} — sessions already logged are kept")
+    } else {
+        format!("disconnected · {name} — captured drafts kept")
+    }
+}
+
+/// An unknown source key, naming the ones the server lists.
+pub fn no_such_source(key: &str, known: &[&str]) -> String {
+    let known: Vec<String> = known.iter().map(|k| format!("`{k}`")).collect();
+    format!("no such source: {key} (try {})", known.join(", "))
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -49,6 +76,26 @@ mod tests {
         assert_eq!(
             offline("connecting"),
             "offline — connecting needs the server; retry online"
+        );
+    }
+
+    #[test]
+    fn the_agent_source_says_the_sweep_logs_it_and_the_others_say_drafts() {
+        assert_eq!(
+            source_connected("agent", "Coding agents"),
+            "connected · Coding agents — `engineer capture install` starts the sweep that logs its sessions"
+        );
+        assert_eq!(
+            source_connected("git", "Git activity"),
+            "connected · Git activity — drafts flow into your inbox"
+        );
+        assert_eq!(
+            source_disconnected("agent", "Coding agents"),
+            "disconnected · Coding agents — sessions already logged are kept"
+        );
+        assert_eq!(
+            no_such_source("svn", &["git", "calendar", "agent"]),
+            "no such source: svn (try `git`, `calendar`, `agent`)"
         );
     }
 

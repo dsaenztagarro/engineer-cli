@@ -43,13 +43,13 @@ enum InboxCmd {
     Ack { id: i64 },
     /// Show one draft in full.
     Show { id: i64 },
-    /// List the capture sources (git / calendar) and their connect state.
+    /// List the capture sources the server offers (git, calendar, agent) and their connect state.
     Sources,
     /// Connect a source — prints its trust statement first, then connects. Needs
     /// `--yes` non-interactively, or confirms on a TTY. The calendar takes
     /// `--feed-url`.
     Connect {
-        /// The source key (`git` or `calendar`).
+        /// The source key, as `inbox sources` lists it (`git`, `calendar`, `agent`).
         key: String,
         #[arg(long = "feed-url")]
         feed_url: Option<String>,
@@ -259,10 +259,8 @@ async fn connect_dispatch(
     palette: Palette,
 ) -> Outcome {
     let source = match load_source(api, key).await {
-        Ok(Some(s)) => s,
-        Ok(None) => {
-            return Outcome::refuse(format!("no such source: {key} (try `git` or `calendar`)"))
-        }
+        Ok(Ok(s)) => s,
+        Ok(Err(known)) => return Outcome::refuse(known),
         Err(e) => return refuse_problem(e),
     };
 
@@ -294,9 +292,9 @@ async fn connect_dispatch(
         Ok(s) if json => Outcome::ok(to_json(&s)),
         Ok(s) => {
             out.push(format!(
-                "{} connected · {} — drafts flow into your inbox",
+                "{} {}",
                 Act::Done.mark().painted(palette),
-                s.name
+                messages::source_connected(&s.key, &s.name)
             ));
             Outcome::lines(out)
         }
@@ -312,9 +310,9 @@ async fn connect_interactive(
     palette: Palette,
 ) -> Result<i32> {
     let source = match load_source(api, key).await {
-        Ok(Some(s)) => s,
-        Ok(None) => {
-            eprintln!("no such source: {key} (try `git` or `calendar`)");
+        Ok(Ok(s)) => s,
+        Ok(Err(known)) => {
+            eprintln!("{known}");
             return Ok(1);
         }
         Err(e) => {
@@ -350,9 +348,9 @@ async fn connect_interactive(
     let outcome = match api.connect_capture_source(key, feed_url).await {
         Ok(s) if json => Outcome::ok(to_json(&s)),
         Ok(s) => Outcome::ok(format!(
-            "{} connected · {} — drafts flow into your inbox",
+            "{} {}",
             Act::Done.mark().painted(palette),
-            s.name
+            messages::source_connected(&s.key, &s.name)
         )),
         Err(e) => Outcome::refuse(connect_problem(e)),
     };
@@ -369,9 +367,9 @@ async fn disconnect(api: &ApiClient, key: &str, json: bool, palette: Palette) ->
     match api.disconnect_capture_source(key).await {
         Ok(s) if json => Outcome::ok(to_json(&s)),
         Ok(s) => Outcome::ok(format!(
-            "{} disconnected · {} — captured drafts kept",
+            "{} {}",
             Act::Ended.mark().painted(palette),
-            s.name
+            messages::source_disconnected(&s.key, &s.name)
         )),
         Err(e) => refuse_problem(e),
     }
@@ -389,9 +387,15 @@ async fn sync(api: &ApiClient, key: &str, json: bool, palette: Palette) -> Outco
     }
 }
 
-async fn load_source(api: &ApiClient, key: &str) -> Result<Option<CaptureSource>, ApiError> {
+/// The source by its key, or the refusal naming the keys the server lists.
+async fn load_source(
+    api: &ApiClient,
+    key: &str,
+) -> Result<Result<CaptureSource, String>, ApiError> {
     let sources = api.list_capture_sources().await?;
-    Ok(sources.into_iter().find(|s| s.key == key))
+    let known: Vec<&str> = sources.iter().map(|s| s.key.as_str()).collect();
+    let refusal = messages::no_such_source(key, &known);
+    Ok(sources.into_iter().find(|s| s.key == key).ok_or(refusal))
 }
 
 /// Verbatim from the payload: the copy is contract.
@@ -547,6 +551,93 @@ mod tests {
         ApiClient::with_token(Url::parse(&server.uri()).unwrap(), "t".into())
     }
 
+    use crate::api::capture_fixtures::PROMISE;
+
+    fn agent_source(connected: bool) -> serde_json::Value {
+        serde_json::json!({
+            "key": "agent", "name": "Coding agents",
+            "connected": connected, "connectable": true, "requirement": null,
+            "trust": {
+                "reads": "Each coding-agent session's client, models, token and prompt counts, and the times of its turns.",
+                "never_reads": "Never a prompt or a reply, never a path, a branch or a title.",
+                "promise": PROMISE
+            },
+            "params": []
+        })
+    }
+
+    #[tokio::test]
+    async fn the_agent_source_connects_like_the_others_and_says_what_starts_its_sweep() {
+        let server = MockServer::start().await;
+        mount_sources(
+            &server,
+            serde_json::json!([
+                git_source(false, true),
+                calendar_source(false),
+                agent_source(false)
+            ]),
+        )
+        .await;
+        Mock::given(method("POST"))
+            .and(path("/api/v1/capture/sources/agent/connect"))
+            .respond_with(ResponseTemplate::new(200).set_body_json(agent_source(true)))
+            .expect(1)
+            .mount(&server)
+            .await;
+        let out = dispatch(
+            &client(&server),
+            Some(InboxCmd::Connect {
+                key: "agent".into(),
+                feed_url: None,
+                yes: true,
+            }),
+            false,
+            piped(),
+        )
+        .await;
+        assert_eq!(out.code, 0, "{:?}", out.err);
+        let text = out.out.join("\n");
+        assert!(
+            text.contains("Never a prompt or a reply"),
+            "trust first: {text}"
+        );
+        assert!(text.contains(PROMISE), "promise verbatim: {text}");
+        assert!(
+            text.contains("connected · Coding agents — `engineer capture install`"),
+            "{text}"
+        );
+    }
+
+    #[tokio::test]
+    async fn an_unknown_source_is_refused_naming_the_keys_the_server_lists() {
+        let server = MockServer::start().await;
+        mount_sources(
+            &server,
+            serde_json::json!([
+                git_source(false, true),
+                calendar_source(false),
+                agent_source(false)
+            ]),
+        )
+        .await;
+        let out = dispatch(
+            &client(&server),
+            Some(InboxCmd::Connect {
+                key: "svn".into(),
+                feed_url: None,
+                yes: true,
+            }),
+            false,
+            piped(),
+        )
+        .await;
+        assert_eq!(out.code, 1);
+        assert_eq!(
+            out.err,
+            vec!["no such source: svn (try `git`, `calendar`, `agent`)".to_string()]
+        );
+    }
+
     fn git_source(connected: bool, connectable: bool) -> serde_json::Value {
         let requirement = if connectable {
             serde_json::Value::Null
@@ -563,7 +654,7 @@ mod tests {
             "trust": {
                 "reads": "Commit times and counts on repositories your activities anchor.",
                 "never_reads": "Never messages, never code.",
-                "promise": "Private, and nothing counts until you say so."
+                "promise": PROMISE
             },
             "params": []
         })
@@ -576,7 +667,7 @@ mod tests {
             "trust": {
                 "reads": "The titles and times of past events on this one calendar.",
                 "never_reads": "Never descriptions, never attendees.",
-                "promise": "Private, and nothing counts until you say so."
+                "promise": PROMISE
             },
             "params": ["feed_url"]
         })

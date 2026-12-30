@@ -55,7 +55,7 @@ Re-proposing one is a decision to reopen, not an omission to fill:
 - **The Review heatmap.** `Dashboard.heatmap` is parsed by the API layer and deliberately not rendered: a heat grid does not reduce to a scannable line in a character grid, and the streak plus this-month counts already convey cadence. A future pass must not "add it back" as a fix.
 - **A Progress pivot grid.** "Where the time went" is a one-line fold plus an `engineer progress --json` rollup you slice yourself — not a TUI pivot table with axes, periods, and pagination.
 - **A week planning canvas.** The week board is a planned-vs-done readout, a one-liner declare, and a start-on-a-planned-item gesture. Drag-the-plan, copy-week-forward, and calendar mutations stay on the web.
-- **A sync console.** Queued and diverged are a glanced complication and a one-gesture resolve; a full history of every reconciled write is web depth.
+- **A sync console.** Queued and diverged are a glanced complication and a one-gesture resolve; a full history of every reconciled write is web depth. A read of a background process's health is not a sync console when it states how the last run ended and lists only what needs the user, never a history of what went through; the history of what was sent is the server's, read on the web or as a one-shot over the API.
 - **An inbox manager.** The assisted-capture inbox is a queue you clear, never a surface you administer.
 - **A rich long-form editor in ratatui.** Prose opens in `$EDITOR` ([terminal-surface](terminal-surface.md)).
 - **Timer settings editing.** The CLI shows the knobs read-only and points at the web. This one is also API-forced — `GET /api/v1/timer/settings` has no write route — so it is settled on both counts.

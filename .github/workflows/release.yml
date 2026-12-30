@@ -60,11 +60,13 @@ jobs:
         with:
           persist-credentials: false
           submodules: recursive
-      # The key lets cargo fetch the private cli-ui over SSH; how it is granted and rotated: https://github.com/dsaenztagarro/cli-ui#depending-on-it-from-another-repository
-      - name: Load the cli-ui deploy key
+      # The keys let cargo fetch the private cli-ui and session-reader over SSH, each key's comment naming its repository; how each is granted and rotated: https://github.com/dsaenztagarro/cli-ui#depending-on-it-from-another-repository, https://github.com/dsaenztagarro/session-reader#depending-on-it-from-another-repository
+      - name: Load the deploy keys of cli-ui and session-reader
         uses: webfactory/ssh-agent@v0.9.1
         with:
-          ssh-private-key: ${{ secrets.CLI_UI_DEPLOY_KEY }}
+          ssh-private-key: |
+            ${{ secrets.CLI_UI_DEPLOY_KEY }}
+            ${{ secrets.SESSION_READER_DEPLOY_KEY }}
       - name: Install dist
         # we specify bash to get pipefail; it guards against the `curl` command
         # failing. otherwise `sh` won't catch that `curl` returned non-0
@@ -132,10 +134,12 @@ jobs:
             curl --proto '=https' --tlsv1.2 -sSf https://sh.rustup.rs | sh -s -- -y
             echo "$HOME/.cargo/bin" >> $GITHUB_PATH
           fi
-      - name: "Load the cli-ui deploy key"
+      - name: "Load the deploy keys of cli-ui and session-reader"
         uses: "webfactory/ssh-agent@v0.9.1"
         with:
-          "ssh-private-key": "${{ secrets.CLI_UI_DEPLOY_KEY }}"
+          "ssh-private-key": |
+            ${{ secrets.CLI_UI_DEPLOY_KEY }}
+            ${{ secrets.SESSION_READER_DEPLOY_KEY }}
       - name: Install dist
         run: ${{ matrix.install_dist.run }}
       # Get the dist-manifest
@@ -188,11 +192,13 @@ jobs:
         with:
           persist-credentials: false
           submodules: recursive
-      # The key lets cargo fetch the private cli-ui over SSH; how it is granted and rotated: https://github.com/dsaenztagarro/cli-ui#depending-on-it-from-another-repository
-      - name: Load the cli-ui deploy key
+      # The keys let cargo fetch the private cli-ui and session-reader over SSH, each key's comment naming its repository; how each is granted and rotated: https://github.com/dsaenztagarro/cli-ui#depending-on-it-from-another-repository, https://github.com/dsaenztagarro/session-reader#depending-on-it-from-another-repository
+      - name: Load the deploy keys of cli-ui and session-reader
         uses: webfactory/ssh-agent@v0.9.1
         with:
-          ssh-private-key: ${{ secrets.CLI_UI_DEPLOY_KEY }}
+          ssh-private-key: |
+            ${{ secrets.CLI_UI_DEPLOY_KEY }}
+            ${{ secrets.SESSION_READER_DEPLOY_KEY }}
       - name: Install cached dist
         uses: actions/download-artifact@v8
         with:
@@ -243,11 +249,13 @@ jobs:
         with:
           persist-credentials: false
           submodules: recursive
-      # The key lets cargo fetch the private cli-ui over SSH; how it is granted and rotated: https://github.com/dsaenztagarro/cli-ui#depending-on-it-from-another-repository
-      - name: Load the cli-ui deploy key
+      # The keys let cargo fetch the private cli-ui and session-reader over SSH, each key's comment naming its repository; how each is granted and rotated: https://github.com/dsaenztagarro/cli-ui#depending-on-it-from-another-repository, https://github.com/dsaenztagarro/session-reader#depending-on-it-from-another-repository
+      - name: Load the deploy keys of cli-ui and session-reader
         uses: webfactory/ssh-agent@v0.9.1
         with:
-          ssh-private-key: ${{ secrets.CLI_UI_DEPLOY_KEY }}
+          ssh-private-key: |
+            ${{ secrets.CLI_UI_DEPLOY_KEY }}
+            ${{ secrets.SESSION_READER_DEPLOY_KEY }}
       - name: Install cached dist
         uses: actions/download-artifact@v8
         with:

@@ -227,11 +227,11 @@ impl Connect {
                 Verb::Connect { key, feed } => api
                     .connect_capture_source(&key, feed.as_deref())
                     .await
-                    .map(|s| format!("connected · {} — drafts flow into your inbox", s.name)),
+                    .map(|s| crate::messages::source_connected(&s.key, &s.name)),
                 Verb::Disconnect { key } => api
                     .disconnect_capture_source(&key)
                     .await
-                    .map(|s| format!("disconnected · {} — captured drafts kept", s.name)),
+                    .map(|s| crate::messages::source_disconnected(&s.key, &s.name)),
                 Verb::Sync { key } => api
                     .sync_capture_source(&key)
                     .await
@@ -630,7 +630,7 @@ mod tests {
             "trust": {
                 "reads": "Commit times and counts on repositories your activities anchor.",
                 "never_reads": "Never messages, never code.",
-                "promise": "Private, and nothing counts until you say so."
+                "promise": crate::api::capture_fixtures::PROMISE
             },
             "params": []
         }))
@@ -644,7 +644,7 @@ mod tests {
             "trust": {
                 "reads": "The titles and times of past events on this one calendar.",
                 "never_reads": "Never descriptions, never attendees.",
-                "promise": "Private, and nothing counts until you say so."
+                "promise": crate::api::capture_fixtures::PROMISE
             },
             "params": ["feed_url"]
         }))

@@ -40,6 +40,16 @@ pub struct Config {
     pub client_id: Option<String>,
     pub scopes: String,
     pub ui: Ui,
+    pub capture: Capture,
+}
+
+/// What the config file's `[capture]` table declares: the work rule.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct Capture {
+    /// Directory roots whose sessions are work, `~` expanded.
+    pub work_directories: Vec<PathBuf>,
+    /// Remote hosts, or host/owner prefixes, whose sessions are work.
+    pub work_remotes: Vec<String>,
 }
 
 /// What the config file's `[ui]` table declares.
@@ -57,6 +67,16 @@ struct FileConfig {
     client_id: Option<String>,
     scopes: Option<String>,
     ui: Option<FileUi>,
+    capture: Option<FileCapture>,
+}
+
+#[derive(Debug, Default, Deserialize)]
+#[serde(deny_unknown_fields)]
+struct FileCapture {
+    #[serde(default)]
+    work_directories: Vec<String>,
+    #[serde(default)]
+    work_remotes: Vec<String>,
 }
 
 #[derive(Debug, Default, Deserialize)]
@@ -87,6 +107,7 @@ impl Config {
             client_id: None,
             scopes: default_scopes(),
             ui: Ui::default(),
+            capture: Capture::default(),
         }
     }
 
@@ -121,6 +142,15 @@ impl Config {
         }
         if let Some(word) = file.ui.and_then(|ui| ui.glyphs) {
             self.ui.glyphs = Some(word.parse().map_err(|e| eyre!("[ui] glyphs: {e}"))?);
+        }
+        if let Some(capture) = file.capture {
+            self.capture.work_directories = capture
+                .work_directories
+                .iter()
+                .map(|root| expand_home(root))
+                .collect::<Result<_>>()
+                .map_err(|e| eyre!("[capture] work_directories: {e}"))?;
+            self.capture.work_remotes = capture.work_remotes;
         }
         Ok(())
     }
@@ -192,6 +222,24 @@ impl Config {
     pub fn keyring_account(&self) -> String {
         self.identity_url.as_str().trim_end_matches('/').to_string()
     }
+}
+
+/// A root written `~/…` is under the home directory.
+fn expand_home(root: &str) -> Result<PathBuf> {
+    let home = || {
+        BaseDirs::new()
+            .map(|base| base.home_dir().to_path_buf())
+            .ok_or_else(|| eyre!("could not resolve home directory"))
+    };
+    let path = match root.strip_prefix("~/") {
+        Some(rest) => home()?.join(rest),
+        None if root == "~" => home()?,
+        None => PathBuf::from(root),
+    };
+    if !path.is_absolute() {
+        return Err(eyre!("{root:?} is not an absolute path or one under ~"));
+    }
+    Ok(path)
 }
 
 #[cfg(test)]
@@ -306,6 +354,48 @@ mod tests {
     fn the_ui_table_refuses_an_unknown_key() {
         let mut cfg = Config::default();
         assert!(cfg.apply_file("[ui]\nicons = \"nerd\"\n").is_err());
+    }
+
+    #[test]
+    fn the_capture_table_declares_the_work_rule() {
+        let mut cfg = Config::default();
+        cfg.apply_file(
+            "[capture]\nwork_directories = [\"/srv/work\"]\nwork_remotes = [\"github.com/acme\"]\n",
+        )
+        .unwrap();
+        assert_eq!(
+            cfg.capture.work_directories,
+            vec![PathBuf::from("/srv/work")]
+        );
+        assert_eq!(
+            cfg.capture.work_remotes,
+            vec!["github.com/acme".to_string()]
+        );
+    }
+
+    #[test]
+    fn a_work_directory_under_home_is_expanded() {
+        let mut cfg = Config::default();
+        cfg.apply_file("[capture]\nwork_directories = [\"~/Work\"]\n")
+            .unwrap();
+        assert!(cfg.capture.work_directories[0].is_absolute());
+        assert!(cfg.capture.work_directories[0].ends_with("Work"));
+    }
+
+    #[test]
+    fn a_relative_work_directory_is_refused() {
+        let mut cfg = Config::default();
+        let err = cfg
+            .apply_file("[capture]\nwork_directories = [\"Work\"]\n")
+            .unwrap_err()
+            .to_string();
+        assert!(err.contains("[capture] work_directories"), "{err}");
+    }
+
+    #[test]
+    fn the_capture_table_refuses_an_unknown_key() {
+        let mut cfg = Config::default();
+        assert!(cfg.apply_file("[capture]\nwork_hosts = []\n").is_err());
     }
 
     #[test]

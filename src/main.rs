@@ -4,6 +4,7 @@ use color_eyre::eyre::Result;
 mod api;
 mod app;
 mod auth;
+mod capture;
 mod config;
 mod editor;
 mod inbox_cli;
@@ -19,6 +20,7 @@ mod timer_cli;
 mod timer_clock;
 mod today_cli;
 mod ui;
+mod usage_cli;
 mod week_cli;
 
 #[derive(Parser)]
@@ -75,6 +77,11 @@ enum Cmd {
     /// Inspect the offline write queue, or `sync` to replay it now;
     /// exit codes: 0 drained/empty · 3 queued offline · 4 diverged · 5 replay failed.
     Queue(queue_cli::QueueArgs),
+    /// Send coding-agent sessions to the usage log (`sweep`), read how that went
+    /// (`status`), and add or remove the timer that sweeps (`install`, `uninstall`).
+    Capture(capture::CaptureArgs),
+    /// Read the usage log of coding-agent sessions and its totals (--json for the read).
+    Usage(usage_cli::UsageArgs),
     /// Launch the TUI (default).
     Tui,
 }
@@ -112,6 +119,8 @@ fn main() -> Result<()> {
             Cmd::Inbox(args) => inbox_cli::run(&cfg, args).await,
             Cmd::Note(args) => note_cli::run(&cfg, args).await,
             Cmd::Queue(args) => queue_cli::run(&cfg, args).await,
+            Cmd::Capture(args) => capture::run(&cfg, &cli.environment, args).await,
+            Cmd::Usage(args) => usage_cli::run(&cfg, args).await,
             Cmd::Tui => app::run(cfg).await.map(|()| 0),
         }
     })?;

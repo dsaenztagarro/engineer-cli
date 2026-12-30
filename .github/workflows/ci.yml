@@ -20,11 +20,13 @@ jobs:
       - name: Install native dependencies
         run: sudo apt-get update && sudo apt-get install -y libdbus-1-dev pkg-config
 
-      # The key lets cargo fetch the private cli-ui over SSH; how it is granted and rotated: https://github.com/dsaenztagarro/cli-ui#depending-on-it-from-another-repository
-      - name: Load the cli-ui deploy key
+      # The keys let cargo fetch the private cli-ui and session-reader over SSH, each key's comment naming its repository; how each is granted and rotated: https://github.com/dsaenztagarro/cli-ui#depending-on-it-from-another-repository, https://github.com/dsaenztagarro/session-reader#depending-on-it-from-another-repository
+      - name: Load the deploy keys of cli-ui and session-reader
         uses: webfactory/ssh-agent@v0.9.1
         with:
-          ssh-private-key: ${{ secrets.CLI_UI_DEPLOY_KEY }}
+          ssh-private-key: |
+            ${{ secrets.CLI_UI_DEPLOY_KEY }}
+            ${{ secrets.SESSION_READER_DEPLOY_KEY }}
 
       - uses: dtolnay/rust-toolchain@stable
       - uses: Swatinem/rust-cache@v2
@@ -42,11 +44,13 @@ jobs:
       - name: Install native dependencies
         run: sudo apt-get update && sudo apt-get install -y libdbus-1-dev pkg-config
 
-      # The key lets cargo fetch the private cli-ui over SSH; how it is granted and rotated: https://github.com/dsaenztagarro/cli-ui#depending-on-it-from-another-repository
-      - name: Load the cli-ui deploy key
+      # The keys let cargo fetch the private cli-ui and session-reader over SSH, each key's comment naming its repository; how each is granted and rotated: https://github.com/dsaenztagarro/cli-ui#depending-on-it-from-another-repository, https://github.com/dsaenztagarro/session-reader#depending-on-it-from-another-repository
+      - name: Load the deploy keys of cli-ui and session-reader
         uses: webfactory/ssh-agent@v0.9.1
         with:
-          ssh-private-key: ${{ secrets.CLI_UI_DEPLOY_KEY }}
+          ssh-private-key: |
+            ${{ secrets.CLI_UI_DEPLOY_KEY }}
+            ${{ secrets.SESSION_READER_DEPLOY_KEY }}
 
       - uses: dtolnay/rust-toolchain@stable
         with:
