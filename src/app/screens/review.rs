@@ -861,15 +861,13 @@ impl Review {
 
 fn stats_line(d: &Dashboard, palette: &Palette) -> Line<'static> {
     let s = &d.stats;
-    let mut parts = vec![
-        format!(
-            "streak {} day{}",
-            s.current_streak,
-            if s.current_streak == 1 { "" } else { "s" }
-        ),
-        format!("best {}", s.longest_streak),
-        format!("{} this month", s.this_month),
-    ];
+    let weeks = |n: i64| format!("{n} week{}", if n == 1 { "" } else { "s" });
+    let mut parts = Vec::new();
+    if s.current_streak > 0 {
+        parts.push(format!("streak {}", weeks(s.current_streak)));
+    }
+    parts.push(format!("best {}", weeks(s.longest_streak)));
+    parts.push(format!("{} this month", s.this_month));
     if let Some(avg) = s.avg_interval {
         parts.push(format!("avg {avg}d interval"));
     }
@@ -1470,12 +1468,23 @@ mod tests {
         let text = render(&mut s);
         assert!(text.contains("2 topics due"), "{text}");
         assert!(text.contains("~5 min"), "{text}");
-        assert!(text.contains("streak 3 days"), "{text}");
+        assert!(text.contains("streak 3 weeks"), "{text}");
         let at = |name: &str| text.find(name).unwrap_or_else(|| panic!("{name}: {text}"));
         assert!(
             at("Consensus") < at("B-trees"),
             "the queue keeps the server's urgency order: {text}"
         );
+    }
+
+    #[test]
+    fn with_no_streak_running_only_the_best_one_is_shown() {
+        let (mut s, _api, _tx) = setup();
+        let mut d = dashboard(queue_topics());
+        d.stats.current_streak = 0;
+        s.dashboard = Some(d);
+        let text = render(&mut s);
+        assert!(!text.contains("streak"), "{text}");
+        assert!(text.contains("best 9 weeks"), "{text}");
     }
 
     // ---- browse: detail, failures, query ----
