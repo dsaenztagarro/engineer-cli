@@ -143,6 +143,15 @@ pub const GLYPH_KEY_SPACE: Glyph = Glyph {
     sequence: false,
 };
 
+/// U+F0312, U+21E5, or `|`.
+pub const GLYPH_KEY_TAB: Glyph = Glyph {
+    name: "key-tab",
+    nerd: "\u{f0312}",
+    unicode: "\u{21e5}",
+    ascii: "|",
+    sequence: false,
+};
+
 /// U+E0D7, U+2590, or `[`.
 pub const GLYPH_RIBBON_OPEN: Glyph = Glyph {
     name: "ribbon-open",
@@ -176,6 +185,24 @@ pub const GLYPH_CHECK_OFF: Glyph = Glyph {
     nerd: "\u{f0131}",
     unicode: "\u{2610}",
     ascii: "-",
+    sequence: false,
+};
+
+/// U+F005D, U+2191, or `^`.
+pub const GLYPH_SCROLL_UP: Glyph = Glyph {
+    name: "scroll-up",
+    nerd: "\u{f005d}",
+    unicode: "\u{2191}",
+    ascii: "^",
+    sequence: false,
+};
+
+/// U+F0045, U+2193, or `v`.
+pub const GLYPH_SCROLL_DOWN: Glyph = Glyph {
+    name: "scroll-down",
+    nerd: "\u{f0045}",
+    unicode: "\u{2193}",
+    ascii: "v",
     sequence: false,
 };
 

@@ -248,6 +248,8 @@ impl Theme for Palette {
             punct_ellipsis: self.glyph(tokens::GLYPH_PUNCT_ELLIPSIS),
             key_enter: self.glyph(tokens::GLYPH_KEY_ENTER),
             key_space: self.glyph(tokens::GLYPH_KEY_SPACE),
+            scroll_up: self.glyph(tokens::GLYPH_SCROLL_UP),
+            scroll_down: self.glyph(tokens::GLYPH_SCROLL_DOWN),
             spinner: self.glyph(tokens::GLYPH_SPINNER),
             ribbon_open: self.glyph(tokens::GLYPH_RIBBON_OPEN),
             ribbon_close: self.glyph(tokens::GLYPH_RIBBON_CLOSE),
@@ -365,6 +367,8 @@ pub mod tests {
         let unicode = drawn(GlyphForm::Unicode);
         assert_eq!(unicode.ribbon_close, tokens::GLYPH_RIBBON_CLOSE.unicode);
         assert_eq!(unicode.key_enter, tokens::GLYPH_KEY_ENTER.unicode);
+        assert_eq!(unicode.scroll_up, tokens::GLYPH_SCROLL_UP.unicode);
+        assert_eq!(unicode.scroll_down, tokens::GLYPH_SCROLL_DOWN.unicode);
         let ascii = drawn(GlyphForm::Ascii);
         assert_eq!(ascii.level_error, tokens::GLYPH_LEVEL_ERROR.ascii);
         assert_eq!(ascii.punct_ellipsis, tokens::GLYPH_PUNCT_ELLIPSIS.ascii);
