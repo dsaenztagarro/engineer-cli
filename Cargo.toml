@@ -24,7 +24,7 @@ path = "src/main.rs"
 # The widgets and the glyph-form rule every terminal client of the design
 # system shares. Private, so pinned by revision and fetched over SSH; how a
 # machine or a CI run gets read access: https://github.com/dsaenztagarro/cli-ui#depending-on-it-from-another-repository
-cli-ui       = { git = "ssh://git@github.com/dsaenztagarro/cli-ui.git", rev = "e574138" }
+cli-ui       = { git = "ssh://git@github.com/dsaenztagarro/cli-ui.git", rev = "57e3c91" }
 # The reader of the coding agents' own session stores, shared with errands.
 # Private like cli-ui, and reached the same way: https://github.com/dsaenztagarro/session-reader#depending-on-it-from-another-repository
 session-reader = { git = "ssh://git@github.com/dsaenztagarro/session-reader.git", rev = "e7ce26c" }
